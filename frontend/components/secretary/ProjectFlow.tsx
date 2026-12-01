@@ -27,7 +27,7 @@ import { PreWorkCheck } from "@/components/project/PreWorkCheck";
 import { donePhotoHref } from "@/components/schedule/v3text";
 import { Button } from "@/components/ui/Button";
 import { gwaWa, iGa as iga } from "@/components/vendors/text";
-import { askAi, newClientKey, type AiButton, type AiTurnOut } from "@/lib/api/chat";
+import { askAi, newClientKey, type AiButton, type AiTurnOut, type LocalAiAnalysis } from "@/lib/api/chat";
 import type { ApiCompare, ApiOverview, ApiSchedule } from "@/lib/api/schedule";
 import type { ProjectVendors, ProjectVisits, VisitDraft, VisitProject } from "@/lib/api/visit";
 import { call, errorText, type Schemas } from "@/lib/backend/client";
@@ -100,6 +100,78 @@ export type FlowData = {
   /** 창에 쓰는 값: 기본 정보 고치기(지역 · 저장된 답 · 잠김) · 공정표 · 공사 전 체크(서버가 읽어 넘겨요) */
   win: { regions: WinData["regions"]; draft: WinData["draft"]; plan: WinData["plan"]; checks: WinData["checks"] };
 };
+
+const ROUTE_LABEL = {
+  guide: "공통 안내", trade: "공종 상담", quote_explanation: "견적 설명", schedule: "공정표 안내",
+  multi: "복합 상담", out_of_scope: "상담 범위 안내", ask_back: "질문 확인",
+};
+const SOURCE_LABEL = { card: "카드", extract: "자료 발췌", llm: "LLM 재작성", template: "안내 문구", calc: "계산 결과" };
+const ROUTE_SOURCE = { model: "분류 모델", rule: "규칙", waiting: "이전 되물음", button: "버튼" };
+const usage = (available: boolean, used: boolean) => used ? "답변에 사용" : available ? "있지만 미사용" : "없음";
+
+function AnswerAnalysis({ analysis }: { analysis: LocalAiAnalysis }) {
+  return (
+    <details className={s.why}>
+      <summary>질문 분석</summary>
+      <p><b>질문 분류와 답변</b></p>
+      <p>상담 경로: {ROUTE_LABEL[analysis.route]}</p>
+      <p>담당: {analysis.handlers.map((handler) => ROUTE_LABEL[handler as keyof typeof ROUTE_LABEL] ?? handler).join(", ") || "없음"}</p>
+      <p>후보 공종: {analysis.trades.join(", ") || "없음"}</p>
+      <p>분류 방식: {ROUTE_SOURCE[analysis.route_source as keyof typeof ROUTE_SOURCE] ?? analysis.route_source}</p>
+      <p>분류 모델 점수: {analysis.confidence}</p>
+      <p>응답 방식: {analysis.sources.map((source) => SOURCE_LABEL[source]).join(", ") || "확인 안내"}</p>
+      <p><b>검색 후보와 채택 근거</b></p>
+      {analysis.searches.length > 0 && analysis.searches.every((search) => search.elapsed_ms != null) ? <p>검색 소요 시간 합계: {analysis.searches.reduce((sum, search) => sum + (search.elapsed_ms ?? 0), 0).toFixed(2)} ms</p> : null}
+      {!analysis.searches.length ? <p>검색 안 함</p> : analysis.searches.map((search, index) => (
+        <div key={index}>
+          <p>검색어: {search.query}</p>
+          <p>검색 결과: {search.enough ? "검색 기준 충족" : "검색 기준 미충족"}</p>
+          {search.trade_labels?.length ? <p>검색 대상 공종: {search.trade_labels.join(", ")}</p> : null}
+          {search.elapsed_ms != null ? <p>검색 소요 시간: {search.elapsed_ms.toFixed(2)} ms</p> : null}
+          {search.top10 != null ? <>
+            <p>평가용 상위 10개 순위 · 실제 검색 반환 한도 {search.actual_k}개 · 근거 조건 통과 {search.retained?.length ?? 0}개</p>
+            {search.top10.length ? <ol style={{ listStyle: "decimal", paddingInlineStart: "1.5em" }}>
+              {search.top10.map((hit, rank) => <li key={hit.ref}>
+                <p><b>{hit.title} [{hit.ref}]</b></p>
+                {hit.section ? <p>문서 위치: {hit.section}</p> : null}
+                <p>검색 점수: {hit.score}</p>
+                <p>처리: {rank >= (search.actual_k ?? 0) ? "평가용 후보(실제 검색 반환 밖)" : hit.used ? "답변에 인용" : !hit.retained ? "근거 조건에서 제외" : "인용 안 함"}</p>
+              </li>)}
+            </ol> : <p>검색 후보 없음</p>}
+          </> : search.candidates.length ? <ol style={{ listStyle: "decimal", paddingInlineStart: "1.5em" }}>
+            {search.candidates.map((hit) => <li key={hit.ref}>
+              <p><b>{hit.title} [{hit.ref}]</b></p>
+              {hit.section ? <p>문서 위치: {hit.section}</p> : null}
+              <p>검색 점수: {hit.score}</p>
+              <p>처리: {hit.used ? "답변에 인용" : hit.excluded ? "근거 조건에서 제외" : "인용 안 함"}</p>
+            </li>)}
+          </ol> : <p>검색 후보 없음</p>}
+        </div>
+      ))}
+      <p>최종 인용: {analysis.refs.join(", ") || "없음"}</p>
+      <p>선택한 답변 카드: {analysis.cards.join(", ") || "없음"}</p>
+      <p><b>응답 시간과 API 사용량</b></p>
+      <p>서버 처리 시간: {analysis.server_ms != null ? `${analysis.server_ms.toFixed(2)} ms` : "미측정"}</p>
+      <p>브라우저 응답 시간: {analysis.browser_ms != null ? `${analysis.browser_ms.toFixed(2)} ms` : "미측정"}</p>
+      {analysis.usage_diagnostics ? <>
+        <p>API 호출 시도: {analysis.usage_diagnostics.attempt_count}회 · 실패 {analysis.usage_diagnostics.failed_attempts}회 · 미관측 {analysis.usage_diagnostics.unobserved_calls}회</p>
+        <p>입력 토큰: {analysis.usage_diagnostics.usage?.input_tokens.toLocaleString() ?? "미측정"}</p>
+        <p>캐시 읽기 토큰(입력에 포함): {analysis.usage_diagnostics.usage?.cached_tokens.toLocaleString() ?? "미측정"}</p>
+        <p>캐시 쓰기 토큰: {analysis.usage_diagnostics.usage?.cache_write_tokens?.toLocaleString() ?? "미측정"}</p>
+        <p>출력 토큰: {analysis.usage_diagnostics.usage?.output_tokens.toLocaleString() ?? "미측정"}</p>
+        <p>비용: {analysis.usage_diagnostics.usage?.cost_usd != null ? `$${analysis.usage_diagnostics.usage.cost_usd.toFixed(9)} (추정, 실제 청구액 아님)` : "미측정"}</p>
+        <p>수집 상태: {analysis.usage_diagnostics.usage_complete ? "토큰 수집 완료" : "토큰 일부 미확인"} · {analysis.usage_diagnostics.cost_complete ? "비용 산정 정보 확보" : "비용 산정 정보 일부 미확인"}</p>
+        <p>비용 산정 단가 기준일: {analysis.usage_diagnostics.pricing_date}</p>
+      </> : <p>API 사용량 미측정</p>}
+      <p><b>참고 데이터와 대화 상태</b></p>
+      <p>표준견적서: {usage(analysis.quote_available, analysis.quote_used)}</p>
+      <p>공정표: {usage(analysis.schedule_available, analysis.schedule_used)}</p>
+      <p>이전 되물음: {analysis.waiting_before ?? "없음"}</p>
+      <p>이전 되물음 이어받음: {analysis.waiting_used ? "예" : "아니요"}</p>
+      <p>다음 되물음: {analysis.waiting_after ?? "없음"}</p>
+    </details>
+  );
+}
 
 /** 서버 상태 → 플랜 8칸 지금 칸 */
 /** 보드 지금 칸(0~7, 다 끝나면 8): 서버 공정별 단계(overview.trades, #203)를 그대로 써요. 위 띠 · 내 공사 목록과 같은 값 */
@@ -374,7 +446,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
     setAsks((a) => [...a, { q: t }]);
     const from = active; // 물은 공정 탭(답이 올 때 지금 탭과 견줘요)
     try {
-      const out = await askAi({ client_key: newClientKey(), text: t, chat_id: chatId, context: { screen: now <= 2 ? "vendors" : now <= 4 ? "quotes" : "plan", project_id: p.id, ids: [] }, button }); // 선택지의 길(route) · 칸 정보를 그대로 넘겨요
+      const out = await askAi({ client_key: newClientKey(), text: t, chat_id: chatId, context: { screen: now <= 2 ? "vendors" : now <= 4 ? "quotes" : "plan", project_id: p.id, ids: [] }, button }, { localAnalysis: true }); // 선택지의 길(route) · 칸 정보를 그대로 넘겨요
       if (out.chat_id) setChatId(out.chat_id);
       const to = linkBoard(t, out, activeRef.current === from);
       setAsks((a) => a.map((x, i) => (i === a.length - 1 ? { ...x, out, to } : x)));
@@ -766,7 +838,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
               <div key={`a${i}`} className={s.msgs} style={{ padding: 0 }}>
                 <p className={s.me}>{a.q}</p>
                 <div className={s.bot}><div className={s.face}><Jaejae mouth={a.out ? "smile" : "flat"} /></div><div className={s.bubble}><span className={s.who}>재재</span>
-                  {a.past != null ? <PastAnswer text={a.past} /> : a.out ? <><AiAnswer answer={a.out.answer} projectId={p.id} onPick={(q, b) => void ask(q, b ?? null)} />{a.to != null ? go(a.to) : null}</> : a.err ? <p className="mj-error">{a.err}</p> : <p className={s.typing}>줄자로 재는 중…</p>}</div></div>
+                  {a.past != null ? <PastAnswer text={a.past} /> : a.out ? <><AiAnswer answer={a.out.answer} projectId={p.id} onPick={(q, b) => void ask(q, b ?? null)} />{a.out.localAnalysis ? <AnswerAnalysis analysis={a.out.localAnalysis} /> : null}{a.to != null ? go(a.to) : null}</> : a.err ? <p className="mj-error">{a.err}</p> : <p className={s.typing}>줄자로 재는 중…</p>}</div></div>
               </div>
             ))}
             {!restored && !restoreFail ? <p className={s.done} role="status">이전 대화를 불러오는 중이에요</p> : null}

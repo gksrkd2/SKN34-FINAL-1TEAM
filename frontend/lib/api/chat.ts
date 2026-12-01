@@ -17,7 +17,52 @@ export type AiSource = { ref: string; title: string; kind: string };
 export type AiSection = { title: string; sentences: string[]; caution: string; tip: string; source: "card" | "extract" | "llm" | "template" | "calc"; route: AiRoute; trade?: string | null; sources: AiSource[] };
 export type AiAsk = { trade: string; slot: string; question: string; options: string[] };
 export type AiAnswer = { notice: string; /** 결론 한 줄(굵게) */ lead?: string; /** 업체에 이렇게 요청해 보세요 */ vendor?: string[]; sections: AiSection[]; calc: AiCalc[]; cards: AiCard[]; ask?: AiAsk | null; unknown: string[]; suggest: string[]; failed: boolean };
-export type AiTurnOut = { chat_id: string | null; rev: number | null; mode: "free" | "llm"; route: AiRoute; answer: AiAnswer };
+export type LocalAiAnalysis = {
+  route: AiRoute;
+  route_source: string;
+  confidence: number;
+  trades: string[];
+  handlers: string[];
+  sources: AiSection["source"][];
+  cards: string[];
+  refs: string[];
+  searches: {
+    query: string;
+    enough: boolean;
+    candidates: { ref: string; title: string; section: string; score: number; excluded: boolean; used: boolean }[];
+    trades?: string[];
+    trade_labels?: string[];
+    elapsed_ms?: number | null;
+    actual_k?: number | null;
+    retained?: string[];
+    top10?: { ref: string; title: string; section: string; score: number; retained: boolean; used: boolean }[] | null;
+  }[];
+  server_ms?: number | null;
+  browser_ms?: number;
+  usage_diagnostics?: {
+    usage_complete: boolean;
+    cost_complete: boolean;
+    usage: {
+      input_tokens: number;
+      cached_tokens: number;
+      output_tokens: number;
+      cache_write_tokens: number | null;
+      cost_usd: number | null;
+    } | null;
+    attempt_count: number;
+    failed_attempts: number;
+    unobserved_calls: number;
+    pricing_date: string;
+  };
+  quote_available: boolean;
+  quote_used: boolean;
+  schedule_available: boolean;
+  schedule_used: boolean;
+  waiting_before: string | null;
+  waiting_used: boolean;
+  waiting_after: string | null;
+};
+export type AiTurnOut = { chat_id: string | null; rev: number | null; mode: "free" | "llm"; route: AiRoute; answer: AiAnswer; localAnalysis?: LocalAiAnalysis };
 export type AiButton = { route: AiRoute; trade?: string | null; slot?: string | null; value?: string | null };
 export type AiTurnIn = { client_key: string; text: string; chat_id?: string | null; context: { screen?: AiScreen | null; project_id?: string | null; ids?: string[] }; button?: AiButton | null };
 export type AiFaq = { id: string; question: string; sentences: string[]; tip: string; sources: AiSource[]; actions: string[] };
@@ -29,16 +74,21 @@ export function newClientKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID().replace(/-/g, "") : `${Date.now()}${Math.random().toString(36).slice(2)}`;
 }
 
-type Handlers = { onToken?: (text: string, section: number | null) => void; onCard?: (card: AiCard) => void };
+type Handlers = { onToken?: (text: string, section: number | null) => void; onCard?: (card: AiCard) => void; localAnalysis?: boolean };
 
 /** POST /ai/turns. 오류(401 · 404 · 409 · 422 · 429)는 스트림을 열기 전에 ApiError로 와요. */
 export async function askAi(body: AiTurnIn, on: Handlers = {}): Promise<AiTurnOut> {
+  const started = performance.now();
   let res: Response;
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "text/event-stream" };
+  if (on.localAnalysis && process.env.NODE_ENV === "development" && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) {
+    headers["x-local-ai-analysis"] = "1";
+  }
   try {
     res = await fetch("/api/ai/turns", {
       method: "POST",
       credentials: "same-origin",
-      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      headers,
       body: JSON.stringify(body),
     });
   } catch {
@@ -53,6 +103,7 @@ export async function askAi(body: AiTurnIn, on: Handlers = {}): Promise<AiTurnOu
   const dec = new TextDecoder();
   let buf = "";
   let done: AiTurnOut | null = null;
+  let analysis: LocalAiAnalysis | undefined;
   for (;;) {
     const { value, done: end } = await reader.read();
     buf += dec.decode(value ?? new Uint8Array(), { stream: !end });
@@ -66,6 +117,7 @@ export async function askAi(body: AiTurnIn, on: Handlers = {}): Promise<AiTurnOu
         const data = JSON.parse(raw);
         if (name === "token") on.onToken?.(data.text, data.section);
         else if (name === "card") on.onCard?.(data as AiCard);
+        else if (name === "local_analysis") analysis = data as LocalAiAnalysis;
         else if (name === "done") done = data as AiTurnOut;
         else if (name === "error") throw new ApiError(500, data.code ?? "unknown", data.message ?? "답을 만들지 못했어요.");
       }
@@ -74,7 +126,7 @@ export async function askAi(body: AiTurnIn, on: Handlers = {}): Promise<AiTurnOu
     if (end) break;
   }
   if (!done) throw new ApiError(500, "unknown", "답을 끝까지 받지 못했어요. 다시 물어봐 주세요.");
-  return done;
+  return analysis ? { ...done, localAnalysis: { ...analysis, browser_ms: performance.now() - started } } : done;
 }
 
 export const getAiFaq = () => call<AiFaq[]>("GET", "/ai/faq");
