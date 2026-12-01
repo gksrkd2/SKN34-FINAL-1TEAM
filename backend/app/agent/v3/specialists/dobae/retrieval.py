@@ -6,7 +6,7 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from app.knowledge import bm25, extract, search3, summaries
+from app.knowledge import bm25, extract, search3, search_diagnostics, summaries
 
 from .question import FURNITURE, ONE_WALL, Conditions, SearchCondition, conditions_for
 
@@ -127,6 +127,8 @@ def reviewed_quotes(
     other_checks: tuple[SearchCondition, ...],
 ) -> tuple[dict[str, extract.Quote], dict[SearchCondition, extract.Quote]]:
     """하나의 검색 결과에서 적용 조건별 근거와 그 밖의 질문별 발췌를 고른다."""
+    observed = search_diagnostics.active.get()
+    before = len(observed.searches) if observed is not None else 0
     result = _search(kb, question, conditions)
     by_scope: dict[str, extract.Quote] = {}
     other_hits = []
@@ -164,6 +166,10 @@ def reviewed_quotes(
     for condition in other_checks:
         if quotes := extract.pick(kb.ix, condition.term or condition.quote, other_hits, k=1):
             by_check[condition] = quotes[0]
+    if observed is not None and len(observed.searches) > before:
+        retained = {quote.ref for quote in (*by_scope.values(), *by_check.values())}
+        observed.searches[-1].retained = retained
+        observed.searches[-1].enough = bool(retained)
     return by_scope, by_check
 
 

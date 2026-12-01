@@ -8,16 +8,20 @@
 import json
 import uuid
 from collections.abc import AsyncIterator
+from time import perf_counter
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent import usage_diagnostics
 from app.auth.deps import require_role
 from app.auth.models import User
 from app.chat import service
 from app.chat.schemas import AiFaqOut, AiThreadDetailOut, AiThreadOut, AiTurnIn, AiTurnOut
+from app.config import settings
 from app.db import get_session
+from app.knowledge import search_diagnostics
 from app.shared.clock import today_seoul
 from app.shared.ratelimit import client_ip
 
@@ -29,7 +33,7 @@ def _event(name: str, data: dict) -> str:
     return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-async def _stream(out: AiTurnOut) -> AsyncIterator[str]:
+async def _stream(out: AiTurnOut, analysis: dict | None = None) -> AsyncIterator[str]:
     if out.answer.lead:  # 결론 한 줄이 먼저
         yield _event("token", {"section": None, "text": out.answer.lead})
     for i, sec in enumerate(out.answer.sections):
@@ -39,6 +43,8 @@ async def _stream(out: AiTurnOut) -> AsyncIterator[str]:
         yield _event("token", {"section": None, "text": text})
     for i, card in enumerate(out.answer.cards):
         yield _event("card", {"index": i, **card.model_dump(mode="json")})
+    if analysis is not None:
+        yield _event("local_analysis", analysis)
     yield _event("done", out.model_dump(mode="json"))
 
 
@@ -48,9 +54,35 @@ async def _stream(out: AiTurnOut) -> AsyncIterator[str]:
     response_class=StreamingResponse,
     responses={200: {"content": {"text/event-stream": {}}, "description": "done 몸통 = AiTurnOut"}},
 )
-async def turn(body: AiTurnIn, user: User = Depends(require_role("customer"))) -> StreamingResponse:
-    out = await service.ai_turn(user, body, today_seoul())
-    return StreamingResponse(_stream(out), media_type="text/event-stream", headers=SSE_HEADERS)
+async def turn(
+    body: AiTurnIn, request: Request, user: User = Depends(require_role("customer"))
+) -> StreamingResponse:
+    enabled = (
+        settings.app_env == "local"
+        and body.context.project_id is not None
+        and request.headers.get("x-local-ai-analysis") == "1"
+    )
+    observed = search_diagnostics.Diagnostics() if enabled else None
+    observed_usage = usage_diagnostics.Diagnostics() if enabled else None
+    token = search_diagnostics.active.set(observed)
+    usage_token = usage_diagnostics.active.set(observed_usage)
+    start = perf_counter() if enabled else None
+    try:
+        out = await service.ai_turn(user, body, today_seoul())
+    finally:
+        search_diagnostics.active.reset(token)
+        usage_diagnostics.active.reset(usage_token)
+    if observed is not None and observed.analysis is not None:
+        observed.analysis["server_ms"] = (
+            (perf_counter() - start) * 1000 if start is not None else None
+        )
+        if observed_usage is not None:
+            observed.analysis["usage_diagnostics"] = observed_usage.summary()
+    return StreamingResponse(
+        _stream(out, observed.analysis if observed else None),
+        media_type="text/event-stream",
+        headers=SSE_HEADERS,
+    )
 
 
 @router.get("/threads", response_model=list[AiThreadOut], summary="내 AI 대화 목록")

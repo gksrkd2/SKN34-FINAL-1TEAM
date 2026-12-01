@@ -27,7 +27,7 @@ from app.agent.v3.schemas import (
 )
 from app.agent.v3.specialists import registered
 from app.agent.v3.trades import BY_CODE, TAG_TO_CODE
-from app.knowledge import bm25, cards, extract, search3
+from app.knowledge import bm25, cards, extract, search3, search_diagnostics
 
 T_CARD = 0.55  # 맞물림이 있을 때 받는 점수(열쇠 점수 + 덤). E3 dev 격자에서 고름(b5.md 표)
 T_HIGH = 0.62  # 맞물림이 없어도 받는 열쇠 점수
@@ -154,7 +154,15 @@ def _lookup_text(kb: KB, q: str, trade: TradeCode | None) -> str:
 def search(kb: KB, q: str, trade: TradeCode | None) -> bm25.Result:
     specialist = registered().get(trade or "")
     if specialist is not None and specialist.retrieve is not None:
-        return specialist.retrieve(kb, q)
+        observed = search_diagnostics.active.get()
+        before = len(observed.searches) if observed is not None else 0
+        result = specialist.retrieve(kb, q)
+        if observed is not None:
+            if len(observed.searches) == before:
+                return search_diagnostics.record(q, result)
+            observed.searches[-1].retained = {hit.ref for hit in result.hits}
+            observed.searches[-1].enough = result.enough
+        return result
     want = [trade] if trade and trade != "common" else []
     query = _lookup_text(kb, q, trade)
     return search3.search(

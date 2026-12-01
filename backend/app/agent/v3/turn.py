@@ -28,6 +28,7 @@ from app.agent.v3.schemas import (
 from app.agent.v3.specialists import registered
 from app.agent.v3.trades import BY_CODE, TRADE_CODES, trades_in
 from app.config import settings
+from app.knowledge import search_diagnostics
 
 CHITCHAT = re.compile(r"로또|주식|코인|집값|영화|점심|저녁\s*뭐|강아지|번역|날씨|심심|노래|게임")
 
@@ -437,4 +438,76 @@ async def run_turn(
     new_wait = None
     if ans.ask is not None:
         new_wait = {"route": "trade", "trade": ans.ask.trade, "slot": ans.ask.slot, "q": masked}
+    if (observed := search_diagnostics.active.get()) is not None:
+        trace = ans.trace
+        refs = list(
+            dict.fromkeys(
+                ref
+                for sec in ans.sections
+                for sentence in [*sec.sentences, sec.tip, sec.caution]
+                if sentence is not None
+                for ref in sentence.cites
+            )
+        )
+        observed.analysis = {
+            "route": g.route,
+            "route_source": g.source,
+            "confidence": g.confidence,
+            "trades": [BY_CODE[code].ko for code in trace.trades],
+            "handlers": [
+                BY_CODE[code].ko if code in BY_CODE else route
+                for part_name in trace.parts
+                for route, _, code in [part_name.partition(":")]
+            ]
+            or ([BY_CODE[trace.trades[0]].ko] if g.route == "trade" and trace.trades else []),
+            "sources": list(dict.fromkeys(sec.source for sec in ans.sections)),
+            "cards": trace.cards,
+            "refs": refs,
+            "searches": [
+                {
+                    "query": search.query,
+                    "enough": search.enough,
+                    "trades": list(search.trades),
+                    "trade_labels": [
+                        BY_CODE[code].ko if code in BY_CODE else code for code in search.trades
+                    ],
+                    "elapsed_ms": search.elapsed_ms,
+                    "actual_k": search.actual_k,
+                    "retained": sorted(search.retained),
+                    "candidates": [
+                        {
+                            "ref": hit.ref,
+                            "title": hit.title,
+                            "section": hit.section,
+                            "score": round(hit.score, 2),
+                            "excluded": hit.ref not in search.retained,
+                            "used": hit.ref in refs,
+                        }
+                        for hit in search.hits
+                    ],
+                    "top10": [
+                        {
+                            "ref": hit.ref,
+                            "title": hit.title,
+                            "section": hit.section,
+                            "score": round(hit.score, 2),
+                            "retained": hit.ref in search.retained,
+                            "used": hit.ref in refs,
+                        }
+                        for hit in search.top10
+                    ]
+                    if search.actual_k is not None
+                    else None,
+                }
+                for search in observed.searches
+            ],
+            "quote_available": bool(facts and facts.standard is not None),
+            "quote_used": any(box.ref.startswith("standard.") for box in ans.calc)
+            or any(card.kind == "house" for card in ans.cards),
+            "schedule_available": bool(facts and facts.plan is not None),
+            "schedule_used": any(box.ref.startswith("plan.") for box in ans.calc),
+            "waiting_before": waiting.get("slot") if waiting else None,
+            "waiting_used": slot is not None,
+            "waiting_after": new_wait.get("slot") if new_wait else None,
+        }
     return TurnResult(ans, new_wait, g.label, g.confidence, g.source)
