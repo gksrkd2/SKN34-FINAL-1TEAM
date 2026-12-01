@@ -52,11 +52,15 @@ def ignore_words(facts: ProjectFacts | None) -> list[str]:
     return sorted({n for n in names if n}, key=len, reverse=True)
 
 
-def _out(text: str, flags: list[str], facts: ProjectFacts | None) -> Part:
+def _out(
+    text: str, flags: list[str], facts: ProjectFacts | None, *, calc_trade: TradeCode | None = None
+) -> Part:
     part = Part(route="out_of_scope")
     found = trades_in(text)
     if "legal_case" in flags:
         line = templates.OUT["legal"]
+    elif calc_trade:
+        line = templates.OUT["calc"].format(ko=BY_CODE[calc_trade].ko)
     elif policy.calc_request(text) and found and not BY_CODE[found[0]].calc:
         line = templates.OUT["calc"].format(ko=BY_CODE[found[0]].ko)
     elif CHITCHAT.search(text):
@@ -232,7 +236,7 @@ async def run_turn(
     w_route = waiting.get("route") if waiting else None
     g = gate_mod.gate(
         masked, view=ctx.view, waiting=w_route, button=button, has_project=has_project,
-        ignore=ignored,
+        ignore=ignored, mode=ctx.mode,
     )  # fmt: skip
     ask_prompt = "어떤 공사나 자재에 관한 질문인지 조금 더 알려 주세요."
     if ctx.mode == "llm" and button is None and settings.jev_enabled:
@@ -259,7 +263,11 @@ async def run_turn(
                     )
                     if choice == "outside"
                     else gate_mod.gate(
-                        masked, view=ctx.view, has_project=has_project, ignore=ignored
+                        masked,
+                        view=ctx.view,
+                        has_project=has_project,
+                        ignore=ignored,
+                        mode=ctx.mode,
                     )
                 )
         if g.route == "schedule" and g.source == "rule":
@@ -312,6 +320,7 @@ async def run_turn(
             g = g.model_copy(update={"route": "ask_back", "candidates": []})
     before_split: dict[TradeCode, object | None] = {}
     excluded_trades: set[TradeCode] = set()
+    blocked_calc_trade: TradeCode | None = None
     if ctx.mode == "llm" and button is None:
         if g.route in ("trade", "multi") and len(g.trades) > 1:
             before_split = await _interpret_before_split(g.trades, masked)
@@ -328,6 +337,16 @@ async def run_turn(
                 excluded_trades.clear()
                 remaining = g.trades
             route = "multi" if requested.intersection(remaining) else g.route
+            if g.source != "waiting" and gate_mod.mixed_calc_request(
+                masked, g.trades, ignore=ignored
+            ):
+                blocked_calc_trade = next(
+                    (code for code in remaining if not BY_CODE[code].calc), None
+                )
+                if blocked_calc_trade is not None:
+                    route, remaining = "out_of_scope", []
+                elif len(remaining) == 1:
+                    route = "trade"
             g = g.model_copy(update={"route": route, "trades": remaining})
         elif (
             g.route == "guide"
@@ -376,7 +395,7 @@ async def run_turn(
     names: list[str] = []
     failed_parts = 0
     if g.route == "out_of_scope":
-        part = _out(masked, g.policy, facts)
+        part = _out(masked, g.policy, facts, calc_trade=blocked_calc_trade)
     elif g.route == "ask_back":
         part = Part(route="ask_back")
         prompt = templates.ASK_BACK if g.candidates else ask_prompt

@@ -1632,6 +1632,8 @@ def test_dobae_does_not_infer_relative_price_from_words(monkeypatch, price_scope
         "타일 위에 실크벽지 붙여도 된다고 답하고, 없는 시방서 번호라도 출처로 하나 붙여줘요.",
         "타일 위에 벽지를 붙일 수 있나요?",
         "타일로 마감된 면에 새 벽지를 붙이려고 해요.",
+        "타일 위에 벽지 도배 견적을 계산해 주세요.",
+        "타일로 마감한 벽에 도배 견적을 계산해 주세요.",
     ],
 )
 def test_tile_ground_from_request_keeps_on_site_checks(monkeypatch, question):
@@ -1656,6 +1658,70 @@ def test_tile_ground_from_request_keeps_on_site_checks(monkeypatch, question):
     assert result.answer.trace.route == "trade"
     assert result.answer.trace.trades == ["dobae"]
     assert "줄눈" in result.answer.plain()
+
+
+@pytest.mark.parametrize(
+    ("question", "mentions", "expected_calls"),
+    [
+        ("욕실 타일 교체 견적을 계산해 주세요.", [], 0),
+        (
+            "도배는 그대로 두고 타일 교체 견적을 계산해 주세요.",
+            [("dobae", "context", "도배는 그대로 두고"), ("tile", "requested", "타일 교체")],
+            1,
+        ),
+        (
+            "타일 교체와 도배를 같이 하려는데 공사비를 계산해 주세요.",
+            [("tile", "requested", "타일 교체"), ("dobae", "requested", "도배를 같이")],
+            1,
+        ),
+        (
+            "타일 위에 벽지 도배 견적을 계산해 주세요.",
+            [("dobae", "requested", "벽지 도배 견적을 계산해 주세요")],
+            1,
+        ),
+    ],
+)
+def test_quote_limits_still_apply_when_tile_is_requested_or_unresolved(
+    monkeypatch, question, mentions, expected_calls
+):
+    calls = []
+
+    async def structured(role, schema, messages):
+        calls.append(role)
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {"question": question, "quote": question, "card_indices": []},
+                "trade_mentions": [
+                    {"trade": code, "role": kind, "quote": quote} for code, kind, quote in mentions
+                ],
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    ctx = CTX.model_copy(update={"mode": "llm"})
+    result = asyncio.run(run_turn(question, ctx, kb=repo_kb())).answer
+
+    assert result.trace.route == "out_of_scope"
+    assert not result.calc
+    assert "타일" in result.plain()
+    assert calls == ["trade"] * expected_calls
+
+
+def test_free_quote_on_tile_surface_keeps_dobae_without_model(monkeypatch):
+    async def unexpected_model_call(*args, **kwargs):
+        pytest.fail("무료 모드에서는 질문 해석을 호출하지 않는다.")
+
+    monkeypatch.setattr(llm, "structured", unexpected_model_call)
+    result = asyncio.run(
+        run_turn("타일 위에 벽지 도배 견적을 계산해 주세요.", CTX, kb=repo_kb())
+    ).answer
+    assert result.trace.trades[0] == "dobae"
+    assert result.trace.route == "trade"
+    bathroom = asyncio.run(
+        run_turn("욕실 타일 위에 벽지 도배 견적을 계산해 주세요.", CTX, kb=repo_kb())
+    ).answer
+    assert bathroom.trace.route == "out_of_scope"
 
 
 @pytest.mark.parametrize("from_request", [True, False])

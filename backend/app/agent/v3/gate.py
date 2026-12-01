@@ -9,11 +9,13 @@ Jev는 무료 모드에서 부르지 않는다(L21). 되묻기는 한 번이고 
 """
 
 import re
+from collections.abc import Sequence
 from itertools import pairwise
 
 from app.agent import intent as clf
 from app.agent.v3 import policy, trades
-from app.agent.v3.schemas import Button, Choice, GateResult, Route, View
+from app.agent.v3.schemas import Button, Choice, GateResult, Mode, Route, View
+from app.agent.v3.specialists.dobae.spec import FREE_TILE_WALLPAPER
 
 THRESHOLD = 0.7  # settings.intent_confidence_threshold와 같은 값(E1 기준값 곡선으로 다시 봄)
 LABEL_ROUTE: dict[str, Route] = {
@@ -61,11 +63,17 @@ def parts_of(text: str) -> list[str]:
     return got[:3] if got else [(text or "").strip()]
 
 
-def _strip(text: str, ignore: list[str]) -> str:
+def _strip(text: str, ignore: Sequence[str]) -> str:
     for w in ignore:
         if w:
             text = text.replace(w, " ")
     return text
+
+
+def mixed_calc_request(text: str, candidates: Sequence[str], *, ignore: Sequence[str] = ()) -> bool:
+    return len({trades.BY_CODE[code].calc for code in candidates}) > 1 and policy.calc_request(
+        _strip(text, ignore)
+    )
 
 
 def _signals(text: str, found: list[str]) -> dict[str, bool]:
@@ -126,6 +134,7 @@ def gate(
     button: Button | None = None,
     has_project: bool = False,
     ignore: list[str] | None = None,
+    mode: Mode | None = None,
 ) -> GateResult:
     """text는 가린 뒤의 고객 글. ignore: 업체 이름처럼 공종 낱말로 읽으면 안 되는 말(예: '마루와벽')."""
     plain = _strip(text or "", ignore or [])
@@ -136,6 +145,15 @@ def gate(
         return GateResult(
             route=button.route, trades=tr, policy=flags, confidence=1.0, source="button"
         )
+    if mode == "free" and found[:1] == ["tile"] and "dobae" in found:
+        tile = trades.BY_CODE["tile"].pattern.search(plain)
+        if (
+            tile
+            and FREE_TILE_WALLPAPER.match(plain, tile.start())
+            and trades.mention_spans(plain, found)[0][0] == tile.start()
+        ):
+            found.remove("dobae")
+            found.insert(0, "dobae")
 
     probs = clf.probs(plain)
     label, conf = max(probs.items(), key=lambda p: p[1]) if probs else (None, 0.0)
@@ -166,6 +184,8 @@ def gate(
     # 범위 밖: 믿집이 하지 않는 일 · 10공종 견적 계산 요청
     if policy.out_of_scope(plain, bool(found)):
         return done("out_of_scope", "rule", keep=True)
+    if mode == "llm" and mixed_calc_request(plain, found):
+        return done("trade", "rule")
     if policy.calc_request(plain) and found and not trades.BY_CODE[found[0]].calc:
         return done("out_of_scope", "rule", keep=True)
 
