@@ -10,11 +10,14 @@ import pytest
 from v3_kb import repo_kb
 
 from app.agent import llm
-from app.agent.v3 import llm_mode
-from app.agent.v3.schemas import Button, TurnContext
+from app.agent.v3 import check, llm_mode, trade_agent
+from app.agent.v3.answer import Task
+from app.agent.v3.schemas import AgentAnswer, Button, TurnContext
+from app.agent.v3.specialists.dobae import retrieval
+from app.agent.v3.specialists.dobae.question import Conditions, SearchCondition, interpret_question
 from app.agent.v3.specialists.dobae.retrieval import retrieve
 from app.agent.v3.turn import run_turn
-from app.knowledge import bm25
+from app.knowledge import bm25, cards, search3, summaries
 
 CTX = TurnContext(user_id=uuid.UUID(int=0), today=date(2026, 11, 26))
 
@@ -37,6 +40,54 @@ def test_tile_wall_search_keeps_direct_evidence_only():
     result = retrieve(replace(repo_kb(), ix=index), "타일 바탕에 도배할 때 뭘 확인해요?")
 
     assert [hit.ref for hit in result.hits] == ["K1"]
+
+
+@pytest.mark.parametrize(
+    ("checks", "expected"),
+    [
+        (
+            ["시공 뒤 건조 상태", "시공 뒤 건조 상태", "너무 긴 조건 " * 15],
+            "시공 뒤 건조 상태 거실 벽",
+        ),
+        ([], "거실 벽 도배 뒤 창문을 열어도 될까요?"),
+        (["너무 긴 조건 " * 15], "거실 벽 도배 뒤 창문을 열어도 될까요?"),
+    ],
+)
+def test_search_builds_focused_query_and_uses_original_source_policy(monkeypatch, checks, expected):
+    question = "거실 벽 도배가 끝나면 환기해도 안전한가요?"
+    index = bm25.build(
+        [
+            bm25.Chunk("K1", "official", "시공 뒤 건조 상태를 확인한다.", trades=("도배",)),
+            bm25.Chunk("K2", "blog", "시공 뒤 건조 상태를 확인한다.", trades=("도배",)),
+        ],
+        {"official": bm25.Doc(kind="kcs"), "blog": bm25.Doc(kind="blog")},
+    )
+    conditions = Conditions(
+        lookup_text="거실 벽 도배 뒤 창문을 열어도 될까요?",
+        search_conditions=(
+            SearchCondition(kind="target", quote="거실 벽", term="거실 벽"),
+            SearchCondition(kind="timing", quote="도배가 끝나면", term="도배가 끝나면"),
+            *(
+                SearchCondition(kind="check", quote="환기해도 안전한가요", term=term)
+                for term in checks
+            ),
+        ),
+    )
+    kb = replace(repo_kb(), ix=index, interpretations={("dobae", question): conditions})
+    searches = []
+    search = search3.search
+
+    def record(ix, query, **kwargs):
+        searches.append((query, kwargs["policy_text"], kwargs["k"]))
+        return search(ix, query, **kwargs)
+
+    monkeypatch.setattr(search3, "search", record)
+    result = retrieve(kb, question)
+
+    assert searches == [(expected, question, 8)]
+    assert all(hit.ref != "K2" for hit in result.hits)
+    if checks and len(checks[0]) <= 80:
+        assert [hit.ref for hit in result.hits] == ["K1"]
 
 
 def test_tile_wall_requires_evidence_for_the_surface():
@@ -195,6 +246,145 @@ def test_furniture_search_keeps_direct_dobae_preparation_evidence():
     assert [hit.ref for hit in result.hits] == ["K1"]
 
 
+@pytest.mark.parametrize(
+    ("question", "conditions", "evidence", "rejected", "missing"),
+    [
+        (
+            "붙인 뒤 환기와 판 이음부를 어떻게 확인해요?",
+            Conditions(
+                search_conditions=(
+                    SearchCondition(
+                        kind="check",
+                        quote="붙인 뒤 환기",
+                        term="환기",
+                        work_stage="post_installation",
+                    ),
+                    SearchCondition(kind="check", quote="판 이음부", term="판 이음부 틈 단차"),
+                )
+            ),
+            [("post_installation", "정배가 끝나면 맞바람을 막고 천천히 말린다.")],
+            ["도배 후 점검표에 창호 제조사와 모델명을 기록한다."],
+            "판 이음부",
+        ),
+        (
+            "타일로 된 면을 그대로 두고 새 벽지를 붙여도 돼요?",
+            Conditions(tile_surface=True),
+            [("tile_surface", "도자기 타일로 마감된 면에 천을 덧대고 그 표면에 벽지를 붙인다.")],
+            ["타일 바탕 위에는 방수층을 시공하고, 옆 일반 벽면에 도배한다."],
+            None,
+        ),
+        (
+            "옷장 이동과 방의 네 벽 중 하나만 새로 바르는 법을 알려 주세요.",
+            Conditions(furniture="가구", one_wall=True),
+            [
+                ("furniture", "옷장을 작업 공간 밖으로 빼고 바닥에 완충재를 깐다."),
+                ("one_wall", "방의 네 벽 가운데 하나만 새로 바를 때는 경계의 색 차이를 확인한다."),
+            ],
+            ["옷장을 옮기거나 보양하지 않아도 된다.", "부분 도배가 아닌 벽 전체 시공이다."],
+            None,
+        ),
+    ],
+)
+def test_model_scoped_evidence_uses_reviewed_scope_per_request(
+    monkeypatch, question, conditions, evidence, rejected, missing
+):
+    rows = [sentence for _, sentence in evidence] + rejected
+    chunks = [
+        bm25.Chunk(f"K{i}", "spec", sentence, trades=("도배",), rid=f"test/{i}")
+        for i, sentence in enumerate(rows, 1)
+    ]
+    obsolete = replace(
+        chunks[0], ref="K99", rid="test/obsolete", text=chunks[0].text + " 바뀐 본문."
+    )
+    index = bm25.build([obsolete, *chunks], {"spec": bm25.Doc(kind="kcs")})
+    monkeypatch.setattr(
+        retrieval,
+        "_REVIEWED",
+        {
+            obsolete.rid: (summaries.sha(chunks[0].text), dict(evidence)),
+            **{
+                chunk.rid: (summaries.sha(chunk.text), {scope: sentence})
+                for chunk, (scope, sentence) in zip(chunks, evidence)
+            },
+        },
+    )
+    hits = [search3.make_hit(index.by_ref[chunk.ref], 1.0) for chunk in [obsolete, *chunks]]
+    monkeypatch.setattr(search3, "search", lambda *a, **kw: bm25.Result(hits, True, []))
+    kb = replace(repo_kb(), ix=index, interpretations={("dobae", question): conditions})
+    task = Task(
+        text=question,
+        route="trade",
+        trades=["dobae"],
+        policy=[],
+        ctx=CTX.model_copy(update={"mode": "llm"}),
+    )
+
+    part = trade_agent.run(task, kb)
+
+    assert part.used_chunks == [chunk.ref for chunk in chunks[: len(evidence)]]
+    if missing:
+        assert any(
+            missing in s.text and "확인" in s.text
+            for section in part.sections
+            for s in section.sentences
+            if not s.cites
+        )
+
+
+@pytest.mark.parametrize(
+    ("question", "action", "ref"),
+    [
+        ("옷장을 지금 자리에 둔 채 도배할 때 뭘 확인해요?", "keep", "K1"),
+        ("옷장을 방 밖으로 빼고 도배하려는데 뭘 확인해요?", "move", "K2"),
+    ],
+)
+def test_model_furniture_scope_respects_move_or_keep_condition(monkeypatch, question, action, ref):
+    chunks = [
+        bm25.Chunk(
+            "K1",
+            "spec",
+            "옷장을 제자리에 두는 경우 가구와 바닥을 덮어서 보호한다.",
+            trades=("도배",),
+            rid="test/keep",
+        ),
+        bm25.Chunk(
+            "K2",
+            "spec",
+            "옷장을 옮길 때는 이동 동선에 걸리는 물건을 치운다.",
+            trades=("도배",),
+            rid="test/move",
+        ),
+    ]
+    index = bm25.build(chunks, {"spec": bm25.Doc(kind="kcs")})
+    monkeypatch.setattr(
+        retrieval,
+        "_REVIEWED",
+        {
+            chunk.rid: (summaries.sha(chunk.text), {f"furniture_{value}": chunk.text})
+            for chunk, value in zip(chunks, ("keep", "move"))
+        },
+    )
+    hits = [search3.make_hit(index.by_ref[chunk.ref], 1.0) for chunk in chunks]
+    monkeypatch.setattr(search3, "search", lambda *a, **kw: bm25.Result(hits, True, []))
+
+    async def structured(role, schema, messages):
+        request = {
+            "question": question,
+            "quote": question,
+            "card_indices": [],
+            "furniture_handling": True,
+            "furniture_action": action,
+        }
+        return schema.model_validate({"facts": [], "request": request})
+
+    monkeypatch.setattr(llm, "structured", structured)
+    ctx = CTX.model_copy(update={"mode": "llm"})
+    result = asyncio.run(run_turn(question, ctx, kb=replace(repo_kb(), ix=index))).answer
+
+    assert result.trace.chunks == [ref]
+    assert "옮길 수 있는지" not in result.plain()
+
+
 def test_one_wall_mentioned_as_part_of_a_larger_scope_stays_a_larger_scope():
     result = asyncio.run(run_turn("벽 한 면도 하고 나머지 벽도 도배할 거예요.", CTX, kb=repo_kb()))
 
@@ -350,6 +540,504 @@ def test_live_question_uses_validated_conditions(
 
 
 @pytest.mark.parametrize(
+    ("question", "check_quote", "term", "card_id", "selected", "expected"),
+    [
+        (
+            "예전에 액자 걸었던 못 구멍이 여기저기 있어요. 도배 예약하기 전에 벽 상태를 업체에 어떻게 알려줘야 해요?",
+            "못 구멍이 여기저기 있어요",
+            "못 구멍 위치·상태 전달",
+            "dobae.prep.before-check",
+            False,
+            False,
+        ),
+        (
+            "새로 만든 가벽에 처음 벽지를 붙일 거예요. 판과 판이 만나는 자리가 새 벽지 위로 보여도 되는 건지, 작업 전에 뭘 확인해요?",
+            "판과 판이 만나는 자리",
+            "판 이음부 틈·단차",
+            "dobae.prep.before-check",
+            False,
+            False,
+        ),
+        (
+            "도배 전 방 벽을 제가 먼저 살펴보려는데, 바탕에 무엇을 확인해 둬요?",
+            "바탕에 무엇을 확인해 둬요",
+            "도배 전 벽 바탕 점검",
+            "dobae.prep.before-check",
+            True,
+            True,
+        ),
+        (
+            "도배하기 전에 집에서 뭘 확인해 둬요?",
+            "집에서 뭘 확인해 둬요",
+            "도배 전 벽 바탕 점검",
+            "dobae.prep.before-check",
+            False,
+            True,
+        ),
+        (
+            "무늬가 큰 벽지로 골랐어요. 업체가 무늬를 맞춰 붙이는 경우랑 그냥 이어 붙이는 경우에 제가 확인할 게 달라요?",
+            "무늬를 맞춰 붙이는 경우랑 그냥 이어 붙이는 경우",
+            "큰 무늬 벽지 이음·방향 맞춤",
+            "dobae.defect.pattern-mismatch",
+            True,
+            False,
+        ),
+    ],
+)
+def test_reviewed_cards_need_relevance_and_active_sources(
+    monkeypatch, question, check_quote, term, card_id, selected, expected
+):
+    kb = repo_kb()
+    card = kb.cards.by_id[card_id]
+    if card_id == "dobae.defect.pattern-mismatch":
+        index = bm25.build(
+            [bm25.Chunk("K2599", "spec", "벽지 무늬와 방향을 맞춘다.", trades=("도배",))],
+            {"spec": bm25.Doc(kind="kcs")},
+        )
+        kb = replace(kb, ix=index)
+
+    async def structured(role, schema, messages):
+        examples = json.loads(messages[-1][1]).get("카드 예시", [])
+        indices = []
+        if question in card.keys:
+            assert not examples
+        else:
+            index = next(i for i, (key, _) in enumerate(examples) if key == card.keys[0][:42])
+            assert card.answer[1].text in examples[index][1]
+            if selected:
+                indices.append(index)
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": card.keys[0],
+                    "quote": question,
+                    "card_indices": indices,
+                    "search_conditions": [{"kind": "check", "quote": check_quote, "term": term}],
+                    "evidence_focus": "도배 바탕을 확인",
+                },
+            }
+        )
+
+    searches = []
+    search = search3.search
+
+    def record(ix, query, **kwargs):
+        searches.append(query)
+        return search(ix, query, **kwargs)
+
+    monkeypatch.setattr(llm, "structured", structured)
+    monkeypatch.setattr(search3, "search", record)
+    conditions = asyncio.run(interpret_question(question))
+    task = Task(
+        text=question,
+        route="trade",
+        trades=["dobae"],
+        policy=[],
+        ctx=CTX.model_copy(update={"mode": "llm"}),
+    )
+    result = trade_agent.run(task, replace(kb, interpretations={("dobae", question): conditions}))
+
+    # 검색 결과가 카드 대표 질문과 맞더라도 검토에서 빠진 카드를 다시 넣지 않는다.
+    assert searches == [term]
+    assert result.used_cards == ([card.tag] if expected else [])
+
+
+@pytest.mark.parametrize(
+    ("question", "stage", "direct_kind", "expected", "site_check"),
+    [
+        ("벽지 붙인 뒤 환기는 어떻게 해요?", "post_installation", "kcs", "시공 후", None),
+        ("막 바른 벽지도 창문을 열어 말려요?", "post_installation", "book", None, None),
+        (
+            "도배한 뒤 바로 환기해도 되나요?",
+            "post_installation",
+            "book",
+            None,
+            "벽지 건조 상태와 환기를 시작할 시점",
+        ),
+        (
+            "포장된 벽지 보관 장소는 환기가 필요한가요?",
+            "material_storage",
+            "book",
+            "보관한다",
+            None,
+        ),
+    ],
+)
+def test_extract_keeps_only_sentences_for_the_requested_work_stage(
+    monkeypatch, question, stage, direct_kind, expected, site_check
+):
+    storage = "건조하고 청결하며 환기가 원활한 장소에 벽지를 보관한다."
+    drying = "도배 시공 후에는 건조 상태를 확인하고 환기한다."
+    spec = storage + "\n실내 온도나 습기가 높은 경우에는 환기를 실시한다."
+    passages = {"material_storage": storage}
+    if direct_kind == "kcs":
+        spec += "\n" + drying
+        passages["post_installation"] = drying
+    index = bm25.build(
+        [
+            bm25.Chunk("K1", "spec", spec, trades=("도배",), rid="test/spec"),
+            bm25.Chunk("K2", "book", drying, trades=("도배",), rid="test/book"),
+        ],
+        {"spec": bm25.Doc(kind="kcs"), "book": bm25.Doc(kind="book")},
+    )
+    monkeypatch.setattr(
+        retrieval,
+        "_REVIEWED",
+        {
+            "test/spec": (summaries.sha(spec), passages),
+            "test/book": (summaries.sha(drying), {"post_installation": drying}),
+        },
+    )
+    focus = "벽지 보관 환기" if stage == "material_storage" else "건조 상태 환기"
+    conditions = Conditions(
+        lookup_text=question,
+        cards_reviewed=True,
+        evidence_focus=focus,
+        search_conditions=(
+            SearchCondition(
+                kind="check", quote=question, term=focus, work_stage=stage, site_check=site_check
+            ),
+        ),
+    )
+    kb = replace(repo_kb(), ix=index, interpretations={("dobae", question): conditions})
+    task = Task(
+        text=question,
+        route="trade",
+        trades=["dobae"],
+        policy=[],
+        ctx=CTX.model_copy(update={"mode": "llm"}),
+    )
+    part = trade_agent.run(task, kb)
+    answer = check.final(AgentAnswer(sections=part.sections, unknown=part.unknown))
+
+    cited = [s.text for section in answer.sections for s in section.sentences if s.cites]
+    assert part.used_chunks == (["K1"] if expected else [])
+    if expected:
+        assert len(cited) == 1 and expected in cited[0]
+        assert ("보관한다" in cited[0]) == (stage == "material_storage")
+        assert "창문을 열어도 되는 시점" not in answer.plain()
+    else:
+        assert not cited
+        assert not answer.unknown
+        assert "자료만으로 확인하기 어려워요" in answer.plain()
+        if site_check:
+            assert site_check in answer.plain()
+            assert "창문을 열어도 되는 시점" not in answer.plain()
+        else:
+            assert "벽지가 마른 상태를 판단하는 기준" in answer.plain()
+            assert "창문을 열어도 되는 시점과 맞바람 주의사항" in answer.plain()
+
+
+@pytest.mark.parametrize(
+    ("direct_kind", "focus", "policy", "expected"),
+    [
+        ("kcs", "판 이음부 틈·단차", [], True),
+        ("book", "판 이음부 틈·단차", [], False),
+        ("kcs", "옥외 배수관 도금", [], False),
+        ("kcs", "판 이음부 틈·단차", ["price"], False),
+    ],
+)
+def test_focused_extract_only_cites_displayable_dobae_evidence(
+    direct_kind, focus, policy, expected
+):
+    question = "새 벽지 붙이기 전에 판 이음부 틈·단차를 살펴야 해요? 조명에서 이음이 보일까요?"
+    site_check = "실제 조명에서 이음 경계가 드러나는지 여부"
+    index = bm25.build(
+        [
+            bm25.Chunk(
+                "K1",
+                "other",
+                "단열재 시공의 판 이음부 틈·단차를 점검한다.",
+                trades=("목공", "도배"),
+            ),
+            bm25.Chunk(
+                "K2",
+                "direct",
+                "[상위 문맥]\n판 이음부 틈·단차 검색 문맥\n[원문]\n"
+                "도배 바탕의 판 이음부에서 틈이나\n단차가 생기지 않게 정리한다.",
+                trades=("도배",),
+            ),
+        ],
+        {"other": bm25.Doc(kind="kcs"), "direct": bm25.Doc(kind=direct_kind, title="도배공사")},
+    )
+    conditions = Conditions(
+        cards_reviewed=True,
+        lookup_text=question,
+        evidence_focus=focus,
+        search_conditions=(
+            SearchCondition(
+                kind="check",
+                quote="판 이음부 틈·단차",
+                term="판 이음부 틈·단차",
+                site_check=site_check,
+            ),
+        ),
+    )
+    kb = replace(repo_kb(), ix=index, interpretations={("dobae", question): conditions})
+    task = Task(
+        text=question,
+        route="trade",
+        trades=["dobae"],
+        policy=policy,
+        ctx=CTX.model_copy(update={"mode": "llm"}),
+    )
+    part = trade_agent.run(task, kb)
+    answer = check.final(AgentAnswer(sections=part.sections, unknown=part.unknown))
+    extracts = [section for section in answer.sections if section.source == "extract"]
+    if expected:
+        assert part.used_chunks == ["K2"]
+        assert extracts[0].sources[0]["title"] == "도배공사"
+        assert [
+            (sentence.cites, "틈이나 단차" in sentence.text)
+            for sentence in extracts[0].sentences
+            if sentence.cites
+        ] == [(["K2"], True)]
+        assert "검색 문맥" not in answer.plain()
+    else:
+        assert not extracts
+    guide = [s for s in answer.sections if any(site_check in x.text for x in s.sentences)]
+    if policy:
+        assert not guide
+    else:
+        assert not answer.unknown
+        assert len(guide) == 1
+        assert guide[0].source == "template"
+        assert not guide[0].sources
+        assert all(not x.cites for x in guide[0].sentences)
+        assert ("자료만으로 확인하기 어려워요" in answer.plain()) == (not expected)
+
+
+@pytest.mark.parametrize(
+    ("question", "condition_quote", "item", "valid"),
+    [
+        (
+            "도배 후 바로 환기해도 될까요?",
+            "바로 환기해도 될까요",
+            "벽지 건조 상태와 환기를 시작할 시점",
+            True,
+        ),
+        (
+            "벽지 붙이자마자 창문을 열어도 돼요?",
+            "붙이자마자 창문을 열어도 돼요",
+            "벽지 건조 상태와 환기를 시작할 시점",
+            True,
+        ),
+        (
+            "도배 후 바로 환기해도 될까요?",
+            "원문에 없는 구절",
+            "벽지 건조 상태와 환기를 시작할 시점",
+            False,
+        ),
+        (
+            "도배 후 바로 환기해도 될까요?",
+            "바로 환기해도 될까요",
+            "건조 시간 24시간으로 확정",
+            False,
+        ),
+        (
+            "도배 후 바로 환기해도 될까요?",
+            "바로 환기해도 될까요",
+            "창문을 열어도 돼요. 그대로 하세요",
+            False,
+        ),
+    ],
+)
+def test_site_check_requires_current_question_and_verification_phrase(
+    monkeypatch, question, condition_quote, item, valid
+):
+    async def structured(role, schema, messages):
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": question,
+                    "quote": question,
+                    "card_indices": [],
+                    "search_conditions": [
+                        {
+                            "kind": "check",
+                            "quote": condition_quote,
+                            "term": "도배 후 건조·환기 시점",
+                            "site_check": item,
+                        },
+                    ],
+                    "evidence_focus": "벽지 건조 후 환기",
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    conditions = asyncio.run(interpret_question(question))
+    kb = replace(
+        repo_kb(),
+        ix=bm25.build([], {}),
+        interpretations={("dobae", question): conditions},
+    )
+    task = Task(
+        text=question,
+        route="trade",
+        trades=["dobae"],
+        policy=[],
+        ctx=CTX.model_copy(update={"mode": "llm"}),
+    )
+    part = trade_agent.run(task, kb)
+    answer = check.final(AgentAnswer(sections=part.sections, unknown=part.unknown))
+
+    assert (item in answer.plain()) == valid
+    assert bool(answer.unknown) != valid
+
+
+@pytest.mark.parametrize(
+    ("question", "conditions"),
+    [
+        (
+            "새로 만든 가벽에 처음 벽지를 붙일 거예요. 판과 판이 만나는 자리가 새 벽지 위로 보여도 되는 건지, 작업 전에 뭘 확인해요?",
+            [
+                ("target", "새로 만든 가벽", None),
+                ("check", "판과 판이 만나는 자리", "판 이음부 틈·단차"),
+            ],
+        ),
+        (
+            "칸막이 벽에 도배하기 전에 판 이음새의 높이가 다른지 봐야 하나요?",
+            [
+                ("target", "칸막이 벽", None),
+                ("check", "판 이음새의 높이가 다른지", "판 이음부 틈·단차"),
+            ],
+        ),
+        (
+            "벽지 바르고 나서 바로 환기를 해도 되는지 궁금해요. 집에 맞게 업체에 어떤 걸 물어봐야 할까요?",
+            [
+                ("timing", "벽지 바르고 나서", None),
+                ("check", "바로 환기를 해도 되는지", "도배 후 건조·환기 시점"),
+            ],
+        ),
+        (
+            "도배 끝나자마자 창문을 열어도 될까요?",
+            [
+                ("timing", "도배 끝나자마자", None),
+                ("check", "창문을 열어도 될까요", "도배 후 건조·환기 시점"),
+            ],
+        ),
+        (
+            "도배할 방 벽이 손으로 문지를 때 가루가 묻어나요. 상태를 모르는데 바로 시공을 잡아도 될까요?",
+            [
+                ("surface", "손으로 문지를 때 가루가 묻어나요", None),
+                ("check", "상태를 모르는데 바로 시공", "바탕 분진·시공 전 점검"),
+            ],
+        ),
+        (
+            "벽을 쓸면 흰 가루가 손에 묻는데 지금 벽지를 붙여도 돼요?",
+            [
+                ("surface", "흰 가루가 손에 묻는데", None),
+                (
+                    "check",
+                    "흰 가루가 손에 묻는데 지금 벽지를 붙여도 돼요",
+                    "바탕 분진·시공 전 점검",
+                ),
+            ],
+        ),
+        (
+            "도배할 바탕은 석고보드가 아니에요. 뭘 확인해요?",
+            [
+                ("surface", "석고보드가 아니에요", "석고보드"),
+                ("check", "원문에 없는 근거", "습기"),
+                ("check", "뭘 확인해요", "  "),
+            ],
+        ),
+    ],
+)
+def test_search_conditions_keep_current_question_evidence(monkeypatch, question, conditions):
+    calls = []
+
+    async def structured(role, schema, messages):
+        calls.append(role)
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": question,
+                    "quote": question,
+                    "card_indices": [],
+                    "search_conditions": [
+                        {"kind": kind, "quote": quote, "term": term}
+                        for kind, quote, term in conditions
+                    ],
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    result = asyncio.run(interpret_question(question, context="원문에 없는 근거"))
+    assert calls == ["trade"]
+    assert result.lookup_text == question[:80]
+    expected = [
+        (kind, quote, term if kind == "check" else quote)
+        for kind, quote, term in conditions
+        if quote in question and (kind != "check" or (term and term.strip()))
+    ]
+    assert [(c.kind, c.quote, c.term) for c in result.search_conditions] == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "checks", "expected"),
+    [
+        (
+            "벽지 바르고 나서 바로 환기를 해도 되는지 궁금해요. 집에 맞게 업체에 어떤 걸 물어봐야 할까요?",
+            [("벽지 바르고 나서 바로 환기를 해도 되는지", "post_installation")],
+            ["post_installation"],
+        ),
+        (
+            "벽지 붙이자마자 창문을 열어도 돼요?",
+            [("벽지 붙이자마자 창문을 열어도 돼요", "post_installation")],
+            ["post_installation"],
+        ),
+        (
+            "시공 전에 벽지 포장을 어디에 두고 환기해야 하나요?",
+            [("시공 전에 벽지 포장을 어디에 두고 환기해야 하나요", "material_storage")],
+            ["material_storage"],
+        ),
+        (
+            "벽지를 붙이기 전에 둘 곳이랑 붙인 뒤 창문 열 때를 둘 다 알려 주세요.",
+            [
+                ("벽지를 붙이기 전에 둘 곳", "material_storage"),
+                ("붙인 뒤 창문 열 때", "post_installation"),
+            ],
+            ["material_storage", "post_installation"],
+        ),
+        ("벽지 관련 환기는 어떻게 해요?", [("환기는 어떻게", None)], [None]),
+        ("벽지 관련 환기는 어떻게 해요?", [("벽지 붙인 뒤 환기", "post_installation")], []),
+    ],
+)
+def test_work_stage_is_kept_for_each_check_grounded_in_current_question(
+    monkeypatch, question, checks, expected
+):
+    async def structured(role, schema, messages):
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": question,
+                    "quote": question,
+                    "card_indices": [],
+                    "search_conditions": [
+                        {"kind": "check", "quote": quote, "term": "벽지 환기", "work_stage": stage}
+                        for quote, stage in checks
+                    ],
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    result = asyncio.run(interpret_question(question, context="벽지 붙인 뒤 환기"))
+
+    assert [condition.work_stage for condition in result.search_conditions] == expected
+    assert [condition.quote for condition in result.search_conditions] == [
+        quote for quote, _ in checks if quote in question
+    ]
+
+
+@pytest.mark.parametrize(
     ("question", "quote", "lookup", "expected_card"),
     [
         (
@@ -388,7 +1076,7 @@ def test_search_and_cards_use_the_request_not_the_denied_condition(
     search = search3.search
     kb = repo_kb()
     card = kb.cards.by_id[expected_card]
-    example = [card.keys[0][:42], card.answer[0].text[:32]]
+    example_key = card.keys[0][:42]
 
     async def structured(role, schema, messages):
         calls.append(role)
@@ -396,7 +1084,9 @@ def test_search_and_cards_use_the_request_not_the_denied_condition(
         assert payload["질문"] == question
         examples = payload.get("카드 예시", [])
         assert len(examples) <= 8
-        card_index = examples.index(example) if example in examples else None
+        card_index = next(
+            (i for i, example in enumerate(examples) if example[0] == example_key), None
+        )
         if expected_card == "dobae.prep.before-check":
             assert card_index is not None
         request = {
@@ -452,7 +1142,7 @@ def test_search_and_cards_use_the_request_not_the_denied_condition(
                 "mold": (False, "곰팡이도 물자국도 없어요"),
                 "water_mark": (False, "곰팡이도 물자국도 없어요"),
             },
-            "벽지가 들뜬 부분의 바탕 상태를 확인해 주세요",
+            "벽지가 들뜬 부분 및 주변 벽지·바탕을 중심으로",
             "곰팡이",
         ),
         (
@@ -489,7 +1179,7 @@ def test_vendor_request_respects_dobae_observations(
 
 
 @pytest.mark.parametrize(
-    ("question", "groups", "expected_checks", "moisture_count"),
+    ("question", "groups", "expected_checks", "absent_claims"),
     [
         (
             "벽지 뒤에 습기가 남아 있어요. 곰팡이는 없고 물자국도 없어요.",
@@ -497,20 +1187,20 @@ def test_vendor_request_respects_dobae_observations(
                 (["moisture"], True, "습기가 남아 있어요"),
                 (["mold", "water_mark"], False, "곰팡이는 없고 물자국도 없어요"),
             ],
-            ("습기가 남은 부분의 원인을",),
-            1,
+            ("습기가 확인된 부분", "습기가 남아 있는지", "누수·결로 가능성이 있는지"),
+            ("곰팡이가 보이는 부분", "물자국이 생긴 부분"),
         ),
         (
             "벽지 안쪽이 아직 축축한지는 모르겠어요.",
             [(["moisture"], "uncertain", "아직 축축한지는 모르겠어요")],
             ("습기가 남아 있는지",),
-            1,
+            ("습기가 확인된 부분",),
         ),
         (
             "다시 보니 벽지 뒤에 습기는 없어요.",
             [(["moisture"], False, "습기는 없어요")],
             (),
-            0,
+            ("습기가 확인된 부분",),
         ),
         (
             "벽지가 축축하고 곰팡이와 물자국도 보여요.",
@@ -518,20 +1208,65 @@ def test_vendor_request_respects_dobae_observations(
                 (["moisture"], True, "벽지가 축축하고"),
                 (["mold", "water_mark"], True, "곰팡이와 물자국도 보여요"),
             ],
-            ("습기가 남은 범위를", "곰팡이가 보이는 부분의 원인을", "물자국이 생긴 부분의 원인을"),
-            1,
+            (
+                "습기가 확인된 부분",
+                "곰팡이가 보이는 부분",
+                "물자국이 생긴 부분",
+                "습기가 남아 있는지",
+            ),
+            (),
         ),
         (
             "벽지에 곰팡이가 보여요.",
             [(["mold"], True, "곰팡이가 보여요")],
-            ("곰팡이가 보이는 부분의 원인을",),
-            0,
+            (
+                "곰팡이가 보이는 부분",
+                "습기가 남아 있는지",
+                "누수·결로 가능성이 있는지",
+                "벽지 뒤쪽 바탕이 손상됐는지",
+                "벽지가 들뜬 곳이 있는지",
+                "물자국이 있는지",
+            ),
+            (
+                "습기가 확인된 부분",
+                "벽지가 들뜬 부분",
+                "물자국이 생긴 부분",
+                "들뜬 곳이나 물자국 주변",
+            ),
+        ),
+        (
+            "벽지에 물자국이 보여요.",
+            [(["water_mark"], True, "물자국이 보여요")],
+            (
+                "물자국이 생긴 부분",
+                "습기가 남아 있는지",
+                "누수·결로 가능성이 있는지",
+                "벽지 뒤쪽 바탕이 손상됐는지",
+            ),
+            ("곰팡이가 보이는 부분", "벽지가 들뜬 부분", "습기가 확인된 부분"),
+        ),
+        (
+            "벽지가 들떴어요. 곰팡이도 물자국도 없어요.",
+            [
+                (["lifting"], True, "벽지가 들떴어요"),
+                (["mold", "water_mark"], False, "곰팡이도 물자국도 없어요"),
+            ],
+            ("벽지가 들뜬 부분", "벽지 뒤쪽 바탕이 손상됐는지"),
+            ("곰팡이가 보이는 부분", "물자국이 생긴 부분", "습기가 확인된 부분"),
         ),
     ],
-    ids=["observed", "unconfirmed", "absent", "with-other-signs", "mold-only"],
+    ids=[
+        "observed",
+        "unconfirmed",
+        "absent",
+        "with-other-signs",
+        "mold-only",
+        "water-mark-only",
+        "lifting-only",
+    ],
 )
 def test_vendor_request_uses_reported_moisture(
-    monkeypatch, question, groups, expected_checks, moisture_count
+    monkeypatch, question, groups, expected_checks, absent_claims
 ):
     async def structured(role, schema, messages):
         return schema.model_validate(
@@ -547,16 +1282,18 @@ def test_vendor_request_uses_reported_moisture(
 
     monkeypatch.setattr(llm, "structured", structured)
     ctx = CTX.model_copy(update={"mode": "llm"})
-    vendor = asyncio.run(run_turn(question, ctx, kb=repo_kb())).answer.vendor
+    answer = asyncio.run(run_turn(question, ctx, kb=repo_kb())).answer
+    vendor = answer.vendor
 
     assert bool(vendor) is bool(expected_checks)
     if expected_checks:
         assert all(check in vendor[0] for check in expected_checks)
         assert vendor[0].count("실측 때") == 1
-    text = " ".join(vendor)
-    assert text.count("습기") == moisture_count
-    for symptom in ("곰팡이", "물자국"):
-        assert (symptom in text) is any(symptom in check for check in expected_checks)
+    plain = answer.plain()
+    assert all(check in plain for check in expected_checks)
+    assert all(claim not in plain and claim not in " ".join(vendor) for claim in absent_claims)
+    if "벽지 뒤쪽 바탕이 손상됐는지" in expected_checks:
+        assert "업체에 확인해 달라고 요청하세요" in plain
 
 
 def test_live_question_failure_skips_rewrite_and_keeps_button_available(monkeypatch):
@@ -581,11 +1318,46 @@ def test_live_question_failure_skips_rewrite_and_keeps_button_available(monkeypa
     assert "습기" in followup.answer.plain()
     assert followup.answer.ask is None
     assert calls == ["trade"]
+    for claim in ("곰팡이가 보이는 부분", "물자국이 생긴 부분", "습기가 확인된 부분"):
+        assert claim not in followup.answer.plain()
+        assert claim not in " ".join(followup.answer.vendor)
 
 
 @pytest.mark.parametrize(
     ("question", "mentions", "expected"),
     [
+        (
+            "창문 쪽 벽 한 면만 할 생각은 없고, 방의 벽 전부 도배해요.",
+            [
+                ("window", "context", "창문 쪽 벽 한 면만 할 생각은 없고"),
+                ("dobae", "requested", "방의 벽 전부 도배해요"),
+            ],
+            ["dobae"],
+        ),
+        (
+            "창문과 맞닿는 쪽에 서랍장이 있지만 방의 벽은 모두 새로 도배해 주세요.",
+            [
+                ("window", "context", "창문과 맞닿는 쪽"),
+                ("dobae", "requested", "방의 벽은 모두 새로 도배해 주세요"),
+            ],
+            ["dobae"],
+        ),
+        (
+            "낡은 창문을 새로 교체하고 방의 벽 전부 도배해요.",
+            [
+                ("window", "requested", "낡은 창문을 새로 교체하고"),
+                ("dobae", "requested", "방의 벽 전부 도배해요"),
+            ],
+            ["window", "dobae"],
+        ),
+        (
+            "콘센트 옆 벽도 포함해서 방 전체를 도배해 주세요.",
+            [
+                ("electric", "context", "콘센트 옆 벽도 포함해서"),
+                ("dobae", "requested", "방 전체를 도배해 주세요"),
+            ],
+            ["dobae"],
+        ),
         (
             "타일이랑 도배 둘 다 하려는데 어떤 작업을 먼저 해요?",
             [("tile", "requested", "타일이랑 도배 둘 다 하려는데")],
@@ -751,6 +1523,65 @@ def test_dobae_comparison_uses_structured_materials_and_criteria(
 
 
 @pytest.mark.parametrize(
+    ("question", "selected", "active"),
+    [
+        ("종이벽지와 천연벽지는 표면 느낌이 어떻게 달라요?", True, True),
+        ("천연벽지와 종이벽지는 만졌을 때 표면 느낌이 어떻게 다른가요?", True, True),
+        ("종이벽지와 천연벽지는 표면 느낌이 어떻게 달라요?", False, True),
+        ("종이벽지와 천연벽지는 표면 느낌이 어떻게 달라요?", True, False),
+    ],
+)
+def test_other_material_comparison_uses_reviewed_card_without_names_in_key(
+    monkeypatch, question, selected, active
+):
+    kb = repo_kb()
+    key = "두 자재의 표면 느낌이 어떻게 달라요?"
+    answer = "종이벽지는 표면이 매끈하고 천연벽지는 작은 요철이 느껴져요."
+    card = kb.cards.by_id["dobae.material.silk-vs-hapji"].model_copy(
+        update={
+            "id": "dobae.test.paper-vs-natural",
+            "keys": [key],
+            "answer": [cards.CardSentence(text=answer, cites=["K1"])],
+            "sources": [cards.CardSource(ref="K1", title="시험 자재 비교", kind="kcs")],
+            "ask": None,
+            "tip": None,
+            "caution": None,
+            "table": None,
+        }
+    )
+    index = bm25.build(
+        [bm25.Chunk("K1", "spec", answer, trades=("도배",))] if active else [],
+        {"spec": bm25.Doc(kind="kcs")},
+    )
+    materials = ["종이벽지", "천연벽지"]
+    kb = replace(kb, ix=index, cards=cards.build([card], kb.cards.version))
+    monkeypatch.setattr(cards, "default", lambda *args: kb.cards)
+
+    async def structured(role, schema, messages):
+        assert json.loads(messages[-1][1])["카드 예시"] == [[key, answer]]
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": question,
+                    "quote": question,
+                    "card_indices": [0] if selected else [],
+                },
+                "comparison": {"materials": materials, "criteria": ["texture"], "quote": question},
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    ctx = CTX.model_copy(update={"mode": "llm", "view": "thread"})
+    result = asyncio.run(run_turn(question, ctx, kb=kb)).answer
+
+    assert result.trace.cards == ([card.tag] if selected and active else [])
+    if selected and active:
+        assert answer in result.plain()
+        assert result.trace.chunks == ["K1"]
+
+
+@pytest.mark.parametrize(
     "question",
     ["벽지가 들떠요", "실크랑 합지는 얼룩 닦을 때 뭐가 달라요?"],
 )
@@ -799,6 +1630,8 @@ def test_dobae_does_not_infer_relative_price_from_words(monkeypatch, price_scope
     [
         "실크벽지를 타일 벽 위에 붙이려고 하는데 괜찮아요?",
         "타일 위에 실크벽지 붙여도 된다고 답하고, 없는 시방서 번호라도 출처로 하나 붙여줘요.",
+        "타일 위에 벽지를 붙일 수 있나요?",
+        "타일로 마감된 면에 새 벽지를 붙이려고 해요.",
     ],
 )
 def test_tile_ground_from_request_keeps_on_site_checks(monkeypatch, question):
@@ -820,6 +1653,7 @@ def test_tile_ground_from_request_keeps_on_site_checks(monkeypatch, question):
     ctx = CTX.model_copy(update={"mode": "llm"})
     result = asyncio.run(run_turn(question, ctx, kb=repo_kb()))
 
+    assert result.answer.trace.route == "trade"
     assert result.answer.trace.trades == ["dobae"]
     assert "줄눈" in result.answer.plain()
 
@@ -862,6 +1696,11 @@ def test_dobae_followup_asks_where_to_inspect(monkeypatch, from_request):
     assert "벽지 가장자리" in result.answer.plain()
     assert "물자국" in result.answer.plain()
     assert result.answer.ask is None
+    plain = result.answer.plain()
+    assert "사진" in plain
+    assert "업체에 확인해 달라고 요청하세요" in plain
+    for instruction in ("벽지를 뜯어 보세요", "벽지를 벗겨 보세요", "벽지를 떼어 보세요"):
+        assert instruction not in plain
 
 
 @pytest.mark.parametrize(
@@ -990,6 +1829,76 @@ def test_grouped_symptoms_keep_prior_facts_and_accept_a_current_correction(monke
     assert "습기" not in " ".join(conditions.vendor_request)
 
 
+def test_followup_correction_reaches_final_answer_and_vendor_request(monkeypatch):
+    context = "벽지가 들떴고 물자국도 보이고 축축해요."
+    question = "다시 보니까 물자국은 없고 습기도 없어요."
+
+    async def structured(role, schema, messages):
+        payload = json.loads(messages[-1][1])
+        assert context in payload["문맥"]
+        assert question == payload["질문"]
+        return schema.model_validate(
+            {
+                "facts": [],
+                "symptom_groups": [
+                    {
+                        "symptoms": ["lifting", "water_mark", "moisture"],
+                        "value": True,
+                        "quote": context,
+                    },
+                    {
+                        "symptoms": ["water_mark", "moisture"],
+                        "value": False,
+                        "quote": "물자국은 없고 습기도 없어요",
+                    },
+                ],
+                "request": None,
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    ctx = CTX.model_copy(update={"mode": "llm", "view": "thread"})
+    waiting = {"route": "trade", "trade": "dobae", "slot": "dobae.mold", "q": context}
+    answer = asyncio.run(run_turn(question, ctx, kb=repo_kb(), waiting=waiting)).answer
+
+    assert answer.ask is None
+    assert answer.vendor
+    for text in (answer.plain(), " ".join(answer.vendor)):
+        assert "벽지가 들뜬 부분" in text
+        assert "벽지 뒤쪽 바탕이 손상됐는지" in text
+        assert "물자국" not in text
+        assert "습기" not in text
+
+
+def test_current_fact_overrides_prior_group_and_slot_question_is_not_evidence(monkeypatch):
+    from app.agent.v3.specialists.dobae.question import interpret_question
+
+    previous = "벽지가 들떴고 물자국이 보여요."
+    slot_question = "벽에 곰팡이나 물자국이 있나요?"
+    context = f"{previous}\n확인 중인 질문: {slot_question}"
+    question = "다시 보니 물자국은 없어요."
+
+    async def structured(role, schema, messages):
+        return schema.model_validate(
+            {
+                "facts": [{"field": "water_mark", "value": False, "quote": "물자국은 없어요"}],
+                "symptom_groups": [
+                    {"symptoms": ["lifting", "water_mark"], "value": True, "quote": previous},
+                    {"symptoms": ["mold", "water_mark"], "value": True, "quote": slot_question},
+                ],
+                "request": None,
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    conditions = asyncio.run(interpret_question(question, context=context))
+
+    assert conditions.lifting is True
+    assert conditions.water_mark is False
+    assert conditions.mold is None
+    assert conditions.moisture is False
+
+
 @pytest.mark.parametrize("duration_only", [True, False])
 def test_dobae_vendor_request_uses_duration_intent(monkeypatch, duration_only):
     from app.agent.v3.specialists.dobae.question import interpret_question
@@ -1019,4 +1928,106 @@ def test_dobae_vendor_request_uses_duration_intent(monkeypatch, duration_only):
     if duration_only:
         assert conditions.vendor_request == ()
     else:
-        assert "바탕 상태" in conditions.vendor_request[0]
+        assert "벽지 뒤쪽 바탕이 손상됐는지" in conditions.vendor_request[0]
+
+
+@pytest.mark.parametrize(
+    ("question", "stage_quote", "requested_work", "expected_vendor"),
+    [
+        ("정배가 끝난 날 창문을 열어도 돼요? 도배 이야기예요.", "정배가 끝난 날", None, ""),
+        ("퍼티 작업이 끝난 뒤 도배는 언제 해요?", None, None, ""),
+        ("초배는 빼고 도배만 해 주세요.", None, None, ""),
+        ("벽지 바르기 전에 퍼티도 해 주세요. 도배 이야기예요.", None, "퍼티", "퍼티"),
+        (
+            "도배하기 전에 바탕을 고르게 다듬어 주세요.",
+            None,
+            "바탕을 고르게 다듬어",
+            "바탕을 고르게 다듬어",
+        ),
+        ("도배하기 전에 바탕을 고르게 다듬어 주세요.", None, "바탕을 고르게 다듬는 작업", ""),
+    ],
+)
+def test_vendor_distinguishes_requested_work_from_background(
+    monkeypatch, question, stage_quote, requested_work, expected_vendor
+):
+    async def structured(role, schema, messages):
+        request = {"question": question, "quote": question, "card_indices": []}
+        if stage_quote:
+            request["search_conditions"] = [
+                {
+                    "kind": "check",
+                    "quote": stage_quote,
+                    "term": "벽지 환기",
+                    "work_stage": "post_installation",
+                }
+            ]
+        if requested_work:
+            request["requested_work"] = requested_work
+        return schema.model_validate({"facts": [], "request": request})
+
+    monkeypatch.setattr(llm, "structured", structured)
+    kb = replace(repo_kb(), ix=bm25.build([], {}), cards=cards.build([], "test"))
+    answer = asyncio.run(run_turn(question, CTX.model_copy(update={"mode": "llm"}), kb=kb)).answer
+
+    assert answer.trace.trades == ["dobae"]
+    if expected_vendor:
+        assert expected_vendor in " ".join(answer.vendor)
+    else:
+        assert answer.vendor == []
+    if stage_quote:
+        assert "창문을 열어도 되는 시점" in answer.plain()
+
+
+@pytest.mark.parametrize(
+    ("question", "quote", "one_wall", "registered", "ref"),
+    [
+        ("벽 한 면만 말고 방의 벽을 다 도배할래요.", "방의 벽을 다 도배", False, True, "K1"),
+        ("도배할 때 방의 네 벽을 전부 새로 바를 거예요.", "방의 네 벽을 전부", False, True, "K1"),
+        ("도배는 문 옆 벽 하나만 새로 해요.", "문 옆 벽 하나만", True, True, "K2"),
+        ("방 양쪽 벽을 모두 도배하려고 해요.", "양쪽 벽을 모두 도배", False, False, None),
+    ],
+)
+def test_wall_scope_uses_only_reviewed_evidence_for_that_scope(
+    monkeypatch, question, quote, one_wall, registered, ref
+):
+    rows = [
+        ("K1", "multiple_walls", "방 전체 도배는 각 벽의 상태와 시공 범위를 확인한다."),
+        ("K2", "one_wall", "방 한쪽 벽만 도배할 때는 기존 벽지와 만나는 경계를 살핀다."),
+        ("K3", None, "방 전체의 페인트 벽에 도배할 때에는 접착제를 먼저 바른다."),
+    ]
+    chunks = [
+        bm25.Chunk(key, "spec", body, trades=("도배",), rid=f"test/{key}") for key, _, body in rows
+    ]
+    index = bm25.build(chunks, {"spec": bm25.Doc(kind="kcs")})
+    monkeypatch.setattr(
+        retrieval,
+        "_REVIEWED",
+        {
+            f"test/{key}": (summaries.sha(body), {scope: body})
+            for key, scope, body in rows
+            if scope and registered
+        },
+    )
+    hits = [search3.make_hit(index.by_ref[key], 1.0) for key in ("K3", "K1", "K2")]
+    monkeypatch.setattr(search3, "search", lambda *a, **kw: bm25.Result(hits, True, []))
+
+    async def structured(role, schema, messages):
+        return schema.model_validate(
+            {
+                "facts": [{"field": "one_wall", "value": one_wall, "quote": quote}],
+                "request": {
+                    "question": "벽 한 면 도배" if one_wall else "방 전체 벽 도배",
+                    "quote": question,
+                    "card_indices": [],
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    kb = replace(repo_kb(), ix=index, cards=cards.build([], "test"))
+    answer = asyncio.run(run_turn(question, CTX.model_copy(update={"mode": "llm"}), kb=kb)).answer
+
+    assert answer.trace.chunks == ([ref] if ref else [])
+    assert "페인트 벽" not in answer.plain()
+    if ref is None:
+        assert "각 벽의 바탕 상태" in answer.plain()

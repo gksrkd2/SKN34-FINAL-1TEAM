@@ -7,9 +7,10 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from app.agent.v3 import templates
-from app.agent.v3.answer import NO_EXTRACT, Part, drop_promise
-from app.agent.v3.schemas import AskSlot
+from app.agent.v3.answer import NO_EXTRACT, Part, _supported_card, drop_promise
+from app.agent.v3.schemas import AskSlot, Section, Sentence
 from app.agent.v3.specialists.dobae.question import Conditions, conditions_for, interpret_question
+from app.agent.v3.specialists.dobae.retrieval import reviewed_quotes
 from app.agent.v3.trades import BY_CODE
 from app.knowledge import bm25
 from app.knowledge.cards import AnswerCard, CardSentence, CardSet, build
@@ -104,10 +105,18 @@ def _guidance_lines(conditions: Conditions) -> list[str]:
         )
     if conditions.furniture:
         furniture = "가구" if conditions.furniture == "가구" else f"{conditions.furniture} 등 가구"
-        lines.append(
-            f"{furniture}를 옮길 수 있는지, 제자리에서 작업한다면 "
-            "가구와 바닥을 어디까지 보호해야 하는지 업체에 확인해 주세요."
-        )
+        if conditions.furniture_action == "keep":
+            lines.append(
+                f"{furniture}를 제자리에 두는 조건으로, 벽 앞 작업 공간과 "
+                "가구·바닥 보양 범위를 업체에 확인해 주세요."
+            )
+        elif conditions.furniture_action == "move":
+            lines.append(f"{furniture}를 옮기는 동선과 바닥 보양 범위를 업체에 확인해 주세요.")
+        else:
+            lines.append(
+                f"{furniture}를 옮길 수 있는지, 제자리에서 작업한다면 "
+                "가구와 바닥을 어디까지 보호해야 하는지 업체에 확인해 주세요."
+            )
     if conditions.one_wall:
         wall = "작은방 벽 한 면" if conditions.small_room else "벽 한 면"
         scope = f"{wall}만 도배하는 범위"
@@ -122,13 +131,125 @@ def _guidance_lines(conditions: Conditions) -> list[str]:
         lines.append("시공 범위에서 천장을 제외한다고 업체에 전달해 주세요.")
     elif conditions.ceiling_included:
         lines.append("시공 범위에 천장도 포함한다고 업체에 전달해 주세요.")
-    if "lifting" in conditions.uncertain:
-        lines.append("벽지 이음매나 모서리가 벽에서 벌어진 곳이 있는지 눈으로 살펴보세요.")
-    if conditions.uncertain & {"mold", "water_mark", "moisture"}:
-        lines.append("벽지에 얼룩이나 곰팡이 흔적이 보이는지 살펴보세요.")
+    if not conditions.inspection_area:
+        if "lifting" in conditions.uncertain:
+            lines.append("벽지 이음매나 모서리가 벽에서 벌어진 곳이 있는지 눈으로 살펴보세요.")
+        if "mold" in conditions.uncertain:
+            signs = "얼룩이나 곰팡이 흔적" if conditions.water_mark is not False else "곰팡이 흔적"
+            lines.append(f"벽지에 {signs}이 보이는지 살펴보세요.")
+        elif "water_mark" in conditions.uncertain:
+            lines.append("벽지에 물자국이 보이는지 살펴보세요.")
+        if "moisture" in conditions.uncertain:
+            lines.append(
+                "벽지 뒤쪽에 습기가 남아 있는지는 실측 때 업체에 확인해 달라고 요청하세요."
+            )
     if conditions.uncertain:
         lines.append("의심되는 부분은 사진으로 남겨 실측 때 업체에 보여 주세요.")
     return lines
+
+
+def _reviewed_part(kb: KB, question: str, conditions: Conditions) -> Part | None:
+    checks = tuple(c for c in conditions.search_conditions if c.kind == "check")
+    stages = {c.work_stage: c.site_check for c in checks if c.work_stage}
+    scopes = {
+        scope: instruction
+        for scope, instruction, required in (
+            (
+                "tile_surface",
+                "타일 고정 상태와 표면·줄눈에 필요한 바탕 작업",
+                conditions.tile_surface,
+            ),
+            ("one_wall", "기존 벽지와 맞닿는 경계의 마감", conditions.one_wall),
+            (
+                "multiple_walls",
+                "도배할 벽의 범위와 각 벽의 바탕 상태",
+                conditions.one_wall is False,
+            ),
+        )
+        if required
+    }
+    if conditions.furniture:
+        scope, instruction = {
+            "keep": ("furniture_keep", "가구를 제자리에 뒀을 때의 작업 공간과 보양 범위"),
+            "move": ("furniture_move", "가구를 옮기는 동선과 바닥 보양 범위"),
+        }.get(
+            conditions.furniture_action,
+            ("furniture", "가구를 옮길 수 있는지와 가구·바닥 보양 범위"),
+        )
+        scopes[scope] = instruction
+    for stage, site_check in stages.items():
+        default = (
+            "벽지가 마른 상태를 판단하는 기준, 창문을 열어도 되는 시점과 맞바람 주의사항"
+            if stage == "post_installation"
+            else "벽지 포장을 둘 장소의 습기와 환기 상태"
+        )
+        scopes[stage] = site_check or default
+    if not scopes:
+        return None
+
+    other_checks = tuple(c for c in checks if stages and not c.work_stage)
+    by_scope, by_check = reviewed_quotes(kb, question, conditions, set(scopes), other_checks)
+    part = Part(route="trade", trade="dobae")
+    quotes = list({(q.ref, q.text): q for q in (*by_scope.values(), *by_check.values())}.values())
+    if quotes:
+        part.used_chunks.extend(dict.fromkeys(q.ref for q in quotes))
+        sentences = [
+            Sentence(text=s, cites=[q.ref])
+            for q in quotes
+            for s in (q.summary[:2] or (f"“{q.text}” ({q.kind_ko} · {q.title[:40]})",))
+        ]
+        sources = {
+            q.ref: {"ref": q.ref, "title": q.title, "kind": q.kind, "publisher": q.publisher}
+            for q in quotes
+        }
+        part.add(
+            Section(
+                title="[도배]",
+                route="trade",
+                trade="dobae",
+                source="extract",
+                sentences=sentences,
+                sources=list(sources.values()),
+            ),
+            "\n".join(s.text for s in sentences),
+        )
+
+    used = {ref for sec in part.sections for s in sec.sentences for ref in s.cites}
+    part.used_chunks = [ref for ref in part.used_chunks if ref in used]
+    site_checks = list(
+        dict.fromkeys(
+            [
+                *(c.site_check for c in checks if c.site_check),
+                *(
+                    item
+                    for scope, item in scopes.items()
+                    if scope not in by_scope or by_scope[scope].ref not in used
+                ),
+                *(
+                    (c.term or c.quote)
+                    for c in other_checks
+                    if c not in by_check or by_check[c].ref not in used
+                ),
+            ]
+        )
+    )
+    lines = _guidance_lines(conditions)
+    if conditions.tile_surface and (
+        "tile_surface" not in by_scope or by_scope["tile_surface"].ref not in used
+    ):
+        lines.insert(0, "믿집 자료만으로는 이 타일 바탕에 바로 도배할 수 있는지 확인하기 어려워요.")
+    if site_checks:
+        if not used and not conditions.tile_surface:
+            lines.insert(0, "이 현장 조건에 어떻게 적용할지는 자료만으로 확인하기 어려워요.")
+        lines.append(f"업체에는 {', '.join(site_checks)} 등을 확인해 달라고 요청해 보세요.")
+    if lines:
+        part.add(
+            templates.section(
+                lines, title="" if part.sections else "[도배]", route="trade", trade="dobae"
+            ),
+            "\n".join(lines),
+        )
+    return part
 
 
 def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
@@ -178,6 +299,15 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
         return part
     guidance = _guidance_lines(conditions) if not task.slot and not blocked else []
     interpreted_moisture = ("dobae", question) in kb.interpretations and conditions.moisture
+    if (
+        use_model
+        and not task.slot
+        and not task.policy
+        and not (conditions.definition_only or conditions.duration_only)
+        and (tile or not (conditions.lifting or conditions.water_mark or interpreted_moisture))
+        and (reviewed := _reviewed_part(kb, question, conditions)) is not None
+    ):
+        return reviewed
     if not (
         tile
         or conditions.lifting
@@ -202,14 +332,6 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
             comparison = True
             criteria = set(material_comparison.criteria)
             general = not criteria
-            if not task.slot and not known_pair and not blocked:
-                # 다른 자재의 비교는 그 자재들이 함께 포함된 카드와 기존 근거 검색에 맡긴다.
-                matching = [
-                    card
-                    for card in kb.cards.cards
-                    if all(material in " ".join(card.keys) for material in subjects)
-                ]
-                return run_common(task, replace(kb, cards=build(matching, kb.cards.version)))
         relative_price = blocked == {"price"} and (
             (
                 material_comparison is not None
@@ -236,6 +358,18 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
                 return run_common(task, replace(kb, cards=build([card], kb.cards.version)))
             # 지원 근거가 확인되지 않은 비교 기준은 관련 없는 카드로 답하지 않는다.
             return run_common(task, replace(kb, cards=CardSet([], kb.cards.version)))
+        other_comparison = material_comparison is not None and not known_pair
+        if (conditions.cards_reviewed or other_comparison) and not task.slot and not blocked:
+            # 해석에서 답변을 검토한 카드만 남긴다. 적합한 카드가 없으면 근거를 검색한다.
+            reviewed = [
+                card
+                for card_id in conditions.preferred_cards
+                if (card := kb.cards.by_id.get(card_id))
+                and _supported_card(kb, card, question, "dobae", None)
+            ]
+            kb = replace(kb, cards=build(reviewed, kb.cards.version))
+            if other_comparison:
+                return run_common(task, kb)
         if conditions.existing_wallpaper_kept and not blocked:
             part = run_common(task, kb)
             if part.unknown or not part.sections:
@@ -258,7 +392,55 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
                 "\n".join(guidance),
             )
             return part
-        return run_common(task, kb)
+        if (
+            conditions.cards_reviewed
+            and conditions.evidence_focus
+            and not kb.cards.cards
+            and not task.slot
+            and not blocked
+        ):
+            # 검색 순위는 그대로 관측하고 발췌에는 질문에서 확인하려는 구절을 쓴다.
+            focused = replace(
+                conditions, lookup_text=conditions.evidence_focus, focused_extract=True
+            )
+            kb = replace(kb, interpretations={**kb.interpretations, key: focused})
+        part = run_common(task, kb)
+        if (
+            use_model
+            and not task.slot
+            and not blocked
+            and not (conditions.definition_only or conditions.duration_only)
+            and (part.unknown or conditions.cards_reviewed)
+        ):
+            site_checks = list(
+                dict.fromkeys(c.site_check for c in conditions.search_conditions if c.site_check)
+            )
+            if part.unknown:
+                post_installation = [
+                    c for c in conditions.search_conditions if c.work_stage == "post_installation"
+                ]
+                if post_installation and not any(c.site_check for c in post_installation):
+                    site_checks.append(
+                        "벽지가 마른 상태를 판단하는 기준, 창문을 열어도 되는 시점과 맞바람 주의사항"
+                    )
+                if conditions.requested_work and not site_checks:
+                    site_checks.append("요청한 작업의 시공 가능 여부와 작업 범위")
+            if site_checks:
+                lines = [f"업체에는 {', '.join(site_checks)} 등을 확인해 달라고 요청해 보세요."]
+                if part.unknown:
+                    lines.insert(
+                        0, "이 현장 조건에 어떻게 적용할지는 자료만으로 확인하기 어려워요."
+                    )
+                before = len(part.sections)
+                part.add(
+                    templates.section(
+                        lines, title="[도배]" if not before else "", route="trade", trade="dobae"
+                    ),
+                    "",
+                )
+                if len(part.sections) > before:
+                    part.unknown.clear()
+        return part
 
     # 일반 카드가 특수 바탕이나 관찰 증상에 대한 근거를 대신하지 않도록 한다.
     part = run_common(task, replace(kb, cards=CardSet([], kb.cards.version)))
@@ -276,25 +458,21 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
     else:
         lines = ["벽지 상태만으로 원인을 단정하기 어려워요."]
         if task.slot == "dobae.mold" and conditions.inspection_location:
+            area = conditions.inspection_area
             lines.append(
-                "들뜬 부분과 맞닿은 벽지 가장자리, 벽 모서리나 창틀 주변을 살펴보세요. "
+                (f"{area}과 맞닿은 " if area else "")
+                + "벽지 가장자리, 벽 모서리나 창틀 주변을 살펴보세요. "
                 "검거나 초록색 점, 누렇게 번진 물자국이 보이면 사진을 찍어 실측 때 보여 주세요."
             )
-        elif (
-            conditions.moisture
-            or task.slot
-            or (conditions.mold is False and conditions.water_mark is False)
-        ):
-            area = (
-                "들뜬 곳이나 물자국 주변"
-                if conditions.water_mark is not False
-                else "들뜬 곳"
-                if conditions.lifting
-                else "해당 부분"
-            )
+        if conditions.inspection_checks:
             lines.append(
-                f"새 벽지로 덮기 전에 {area}에 습기가 남아 있는지,"
-                " 바탕이 손상됐는지 실측 때 확인해 주세요."
+                f"새 벽지로 덮기 전에 {', '.join(conditions.inspection_checks)} "
+                "실측 때 업체에 확인해 달라고 요청하세요."
+            )
+        elif task.slot or conditions.moisture:
+            lines.append(
+                "새 벽지로 덮기 전에 해당 부분과 주변 벽지에 습기가 남아 있는지, "
+                "누수·결로 가능성과 벽지 뒤쪽 바탕 손상 여부를 실측 때 업체에 확인해 달라고 요청하세요."
             )
 
     # 증상만 주어진 경우에는 원인 설명 발췌 대신 현장에서 확인할 조건을 전달한다.

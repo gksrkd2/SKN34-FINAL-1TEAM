@@ -61,15 +61,26 @@ class MaterialComparison(BaseModel):
     price_scope: Literal["relative", "exact"] | None = None
 
 
+class SearchCondition(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["target", "surface", "timing", "check"]
+    quote: str
+    term: str | None = None
+    site_check: str | None = None
+    work_stage: Literal["material_storage", "post_installation"] | None = None
+
+
 @dataclass(frozen=True)
 class Conditions:
     lifting: bool | None = None
     water_mark: bool | None = None
     mold: bool | None = None
-    moisture: bool = False
+    moisture: bool = False  # 습기 원인 점검 필요 여부
     observed_moisture: bool | None = None
     furniture: str | None = None
-    one_wall: bool = False
+    furniture_action: Literal["move", "keep"] | None = None
+    one_wall: bool | None = None  # False는 여러 면을 명시한 경우다.
     ceiling_excluded: bool = False
     ceiling_included: bool = False
     small_room: bool = False
@@ -80,6 +91,7 @@ class Conditions:
     new_wallpaper: str | None = None
     uncertain: frozenset[str] = frozenset()
     lookup_text: str | None = None
+    requested_work: str | None = None
     preferred_cards: tuple[str, ...] = ()
     definition_only: bool = False
     duration_only: bool = False
@@ -88,6 +100,10 @@ class Conditions:
     inspection_location: bool = False
     comparison: MaterialComparison | None = None
     needs_clarification: bool = False
+    search_conditions: tuple[SearchCondition, ...] = ()
+    cards_reviewed: bool = False
+    evidence_focus: str | None = None
+    focused_extract: bool = False
 
     @property
     def overlay_scope(self) -> str:
@@ -96,24 +112,50 @@ class Conditions:
         return f"{old}를 남기고 그 위에 {new}를"
 
     @property
+    def inspection_area(self) -> str:
+        areas = [
+            label
+            for value, label in (
+                (self.lifting, "벽지가 들뜬 부분"),
+                (self.mold, "곰팡이가 보이는 부분"),
+                (self.water_mark, "물자국이 생긴 부분"),
+                (self.observed_moisture, "습기가 확인된 부분"),
+            )
+            if value is True
+        ]
+        return " 및 ".join(areas)
+
+    @property
+    def inspection_checks(self) -> tuple[str, ...]:
+        checks = []
+        area = self.inspection_area
+        check_moisture = self.moisture or (
+            self.lifting is True and self.observed_moisture is not False
+        )
+        if area:
+            checks.append(
+                f"{area} 및 주변 벽지·바탕을 중심으로 "
+                + ("습기가 남아 있는지, 누수·결로 가능성이 있는지, " if check_moisture else "")
+                + "벽지 뒤쪽 바탕이 손상됐는지"
+            )
+        for key, value, check in (
+            ("lifting", self.lifting, "벽지가 들뜬 곳이 있는지"),
+            ("mold", self.mold, "곰팡이 흔적이 있는지"),
+            ("water_mark", self.water_mark, "물자국이 있는지"),
+            ("moisture", self.observed_moisture, "습기가 남아 있는지"),
+        ):
+            if (
+                key in self.uncertain
+                or (self.mold is True and key in ("lifting", "water_mark") and value is None)
+            ) and (key != "moisture" or not (area and check_moisture)):
+                checks.append(check)
+        return tuple(checks)
+
+    @property
     def vendor_request(self) -> tuple[str, ...] | None:
         if self.duration_only:
             return ()
-        # 곰팡이·물자국의 원인을 확인할 때는 습기가 남은 범위를 함께 요청한다.
-        moisture_check = (
-            "습기가 남은 범위를" if self.mold or self.water_mark else "습기가 남은 부분의 원인을"
-        )
-        symptoms = (
-            ("lifting", self.lifting, "벽지가 들뜬 부분의 바탕 상태를", "벽지가 들뜬 곳이 있는지"),
-            ("mold", self.mold, "곰팡이가 보이는 부분의 원인을", "곰팡이 흔적이 있는지"),
-            ("water_mark", self.water_mark, "물자국이 생긴 부분의 원인을", "물자국이 있는지"),
-            ("moisture", self.observed_moisture, moisture_check, "습기가 남아 있는지"),
-        )
-        checks = [
-            present if value is True else unconfirmed
-            for key, value, present, unconfirmed in symptoms
-            if value is True or key in self.uncertain
-        ]
+        checks = self.inspection_checks
         if not checks and self.comparison and self.comparison.criteria:
             names = self.comparison.materials
             materials = ", ".join(
@@ -130,9 +172,22 @@ class Conditions:
                 "실측 때 기존 벽지의 종류와 상태를 보고 덧바를 수 있는지 알려 주세요.",
             )
         if not checks:
-            return () if any(value is False for _, value, _, _ in symptoms) else None
+            if self.requested_work:
+                return (
+                    f"실측 때 요청한 항목(‘{self.requested_work}’)을 확인해 주세요.",
+                    "작업 범위와 비용을 견적서에 따로 적어 주세요.",
+                )
+            return (
+                ()
+                if self.lookup_text
+                or any(
+                    value is False
+                    for value in (self.lifting, self.mold, self.water_mark, self.observed_moisture)
+                )
+                else None
+            )
         return (
-            f"실측 때 {' 그리고 '.join(checks)} 확인해 주세요. 의심되는 부분은 사진으로 보내 드릴게요.",
+            f"실측 때 {', '.join(checks)} 확인해 주세요. 의심되는 부분은 사진으로 보내 드릴게요.",
             "필요한 작업이 있다면 작업 범위와 비용을 견적서에 따로 적어 주세요.",
         )
 
@@ -168,9 +223,13 @@ class Request(BaseModel):
     tile_surface: bool | None = None
     inspection_location: bool = False
     furniture_handling: bool = False
+    furniture_action: Literal["move", "keep"] | None = None
+    requested_work: str | None = None
     existing_wallpaper: Literal["합지", "실크", "발포"] | None = None
     new_wallpaper: Literal["합지", "실크", "발포"] | None = None
     surface_preparation: Literal["retain", "remove"] | None = None
+    search_conditions: list[SearchCondition] = []
+    evidence_focus: str | None = None
 
 
 class TradeMention(BaseModel):
@@ -207,7 +266,8 @@ def _prompt() -> str:
 async def interpret_question(question: str, *, context: str = "") -> Conditions:
     index = cards.default()
     candidates = cards.find(index, question, trades=["dobae"], k=8)
-    if candidates and candidates[0].score == 1:
+    exact_card = bool(candidates and candidates[0].score == 1)
+    if exact_card:
         candidates = []
     else:
         # 배경 설명과 질문이 나뉘면 카드 후보만 질문 문장으로 찾는다.
@@ -215,7 +275,10 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         questions = [sentence for sentence in sentences if sentence.rstrip().endswith(("?", "？"))]
         if len(sentences) > 1 and len(questions) == 1:
             candidates = cards.find(index, questions[0], trades=["dobae"], k=8) or candidates
-    examples = [(match.card.keys[0][:42], match.card.answer[0].text[:32]) for match in candidates]
+    examples = [
+        (match.card.keys[0][:42], " ".join(sentence.text for sentence in match.card.answer)[:320])
+        for match in candidates
+    ]
     payload: dict[str, object] = {"질문": question}
     detected_trades = trades_in(question)
     trade_candidates = (
@@ -229,17 +292,25 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         payload["카드 예시"] = examples
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     parsed = await llm.structured("trade", QuestionOutput, [("system", _prompt()), ("user", data)])
-    claims = {
-        claim.field: claim
-        for claim in parsed.facts
-        if (quote := claim.quote.strip())
-        and (quote in question or (claim.field != "inspection_location" and quote in context))
-    }
+    # 확인 중인 AI 질문은 증상의 관찰 근거가 아니다.
+    observed_context = context.partition("\n확인 중인 질문:")[0]
+    claims = {}
+    for claim in parsed.facts:
+        quote = claim.quote.strip()
+        if not quote:
+            continue
+        if quote not in question:
+            if claim.field == "inspection_location" or quote not in observed_context:
+                continue
+            previous = claims.get(claim.field)
+            if previous is not None and previous.quote.strip() in question:
+                continue
+        claims[claim.field] = claim
     facts = {field: claim.value for field, claim in claims.items()}
     groups: dict[str, tuple[bool | Literal["uncertain"], bool]] = {}
     for group in parsed.symptom_groups:
         quote = group.quote.strip()
-        if not quote or (quote not in question and quote not in context):
+        if not quote or (quote not in question and quote not in observed_context):
             continue
         current = quote in question
         for symptom in group.symptoms:
@@ -276,18 +347,27 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
     request = parsed.request
     lookup_text = None
     preferred_cards = ()
+    search_conditions: dict[tuple[str, str, str | None], SearchCondition] = {}
+    evidence_focus = None
     definition_only = duration_only = False
     old_material = new_material = None
     surface_preparation = None
+    furniture_action = None
+    requested_work = None
     if request and (quote := request.quote.strip()) and quote in question:
         lookup_text = " ".join(request.question.split())[:80] or None
         if lookup_text:
             definition_only = request.definition_only
             duration_only = request.duration_only
+            work = (request.requested_work or "").strip()
+            if work in question and re.fullmatch(r"[가-힣A-Za-z· /-]{1,48}", work):
+                requested_work = work
             if tile_surface is None:
                 tile_surface = request.tile_surface
-            if furniture is None and request.furniture_handling:
+            if furniture is None and (request.furniture_handling or request.furniture_action):
                 furniture = True
+            if furniture:
+                furniture_action = request.furniture_action
             inspection_location |= request.inspection_location
             surface_preparation = request.surface_preparation
             if request.existing_wallpaper and request.existing_wallpaper in question:
@@ -299,6 +379,34 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
                 for i in dict.fromkeys(request.card_indices[:3])
                 if 0 <= i < len(candidates)
             )
+            for condition in request.search_conditions[:6]:
+                source = condition.quote.strip()
+                if not source or source not in question:
+                    continue
+                # 검색할 확인 사항만 용어를 정리하고, 대상·바탕·시점은 원문 조건을 보존한다.
+                term = source
+                site_check = None
+                work_stage = None
+                if condition.kind == "check":
+                    term = " ".join((condition.term or "").split())
+                    work_stage = condition.work_stage
+                    item = " ".join((condition.site_check or "").split())
+                    if re.fullmatch(r"[가-힣A-Za-z·, /-]{1,80}", item):
+                        site_check = item
+                if term and len(term) <= 80:
+                    search_conditions.setdefault(
+                        (condition.kind, term, work_stage),
+                        SearchCondition(
+                            kind=condition.kind,
+                            quote=source,
+                            term=term,
+                            site_check=site_check,
+                            work_stage=work_stage,
+                        ),
+                    )
+            focus = " ".join((request.evidence_focus or "").split())
+            if 0 < len(focus) <= 40 and any(c.kind == "check" for c in search_conditions.values()):
+                evidence_focus = focus
     if not lookup_text and contextual_trades and (facts or requested_trades):
         # 요청 공종과 배경만 구분된 경우에도 검색에 원문을 이어서 쓴다.
         lookup_text = question
@@ -332,7 +440,8 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         moisture=any(values.get(key) is True for key in ("moisture", "mold", "water_mark")),
         observed_moisture=values.get("moisture"),
         furniture="가구" if furniture else None,
-        one_wall=values.get("one_wall", False),
+        furniture_action=furniture_action,
+        one_wall=values.get("one_wall"),
         ceiling_excluded=ceiling_excluded is True,
         ceiling_included=ceiling_excluded is False,
         small_room=values.get("small_room", False),
@@ -343,6 +452,7 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         new_wallpaper=new_material,
         uncertain=uncertain,
         lookup_text=lookup_text,
+        requested_work=requested_work,
         preferred_cards=preferred_cards,
         definition_only=definition_only,
         duration_only=duration_only,
@@ -351,6 +461,11 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         inspection_location=inspection_location,
         comparison=comparison,
         needs_clarification=not (lookup_text or facts or comparison),
+        search_conditions=tuple(search_conditions.values()),
+        cards_reviewed=not exact_card
+        and bool(candidates or evidence_focus)
+        and any(c.kind == "check" for c in search_conditions.values()),
+        evidence_focus=evidence_focus,
     )
 
 
