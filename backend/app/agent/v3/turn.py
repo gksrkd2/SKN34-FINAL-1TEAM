@@ -349,23 +349,54 @@ async def run_turn(
                 elif len(remaining) == 1:
                     route = "trade"
             g = g.model_copy(update={"route": route, "trades": remaining})
-        elif (
-            g.route == "guide"
-            and waiting is not None
-            and waiting.get("trade") == "dobae"
-            and waiting.get("slot") == "dobae.mold"
-        ):
-            slot_question = next(
-                slot.question for slot in BY_CODE["dobae"].slots if slot.key == "dobae.mold"
+        elif g.route == "guide" and waiting is not None:
+            code = waiting.get("trade")
+            spec = BY_CODE.get(code)
+            slot = (
+                next((s for s in spec.slots if s.key == waiting.get("slot")), None)
+                if spec
+                else None
             )
-            previous = f"{waiting.get('q', '')}\n확인 중인 질문: {slot_question}"
-            before_split = await _interpret_before_split(
-                ["dobae"], masked, context=check.mask(previous)
-            )
-            if getattr(before_split.get("dobae"), "inspection_location", False):
-                g = g.model_copy(
-                    update={"route": "trade", "trades": ["dobae"], "source": "waiting"}
+            if slot and slot.interpret_followup:
+                previous = f"{waiting.get('q', '')}\n확인 중인 질문: {slot.question}"
+                before_split = await _interpret_before_split(
+                    [code], masked, context=check.mask(previous)
                 )
+                if getattr(before_split.get(code), "continue_waiting", False):
+                    g = g.model_copy(
+                        update={"route": "trade", "trades": [code], "source": "waiting"}
+                    )
+    followup_guidance = ""
+    if waiting and waiting.get("slot"):
+        waiting_code = waiting.get("trade")
+        waiting_spec = BY_CODE.get(waiting_code)
+        waiting_slot = (
+            next((s for s in waiting_spec.slots if s.key == waiting.get("slot")), None)
+            if waiting_spec
+            else None
+        )
+        if waiting_slot and waiting_slot.followup_routes:
+            routes = dict(waiting_slot.followup_routes)
+            target = None
+            if button and button.slot == waiting_slot.key and button.trade == waiting_code:
+                target = routes.get(button.value or "")
+                if target:
+                    masked = button.value or masked
+            elif button is None and g.source == "waiting":
+                previous = f"{waiting.get('q', '')}\n확인 중인 질문: {waiting_slot.question}"
+                if waiting_code not in before_split:
+                    before_split.update(
+                        await _interpret_before_split(
+                            [waiting_code], masked, context=check.mask(previous)
+                        )
+                    )
+                candidate = getattr(before_split.get(waiting_code), "followup_trade", None)
+                if candidate in routes.values():
+                    target = candidate
+            if target in BY_CODE:
+                followup_guidance = waiting_slot.followup_guidance
+                g = g.model_copy(update={"route": "trade", "trades": [target]})
+                waiting = None
     slot = value = None
     asked = ""
     if waiting and waiting.get("slot") and (g.source == "waiting" or (button and button.slot)):
@@ -419,6 +450,12 @@ async def run_turn(
                     ),
                     line,
                 )
+    if followup_guidance and not part.sections and part.unknown:
+        part.unknown.clear()
+        part.add(
+            templates.section([followup_guidance], route="trade", trade=g.trades[0]),
+            followup_guidance,
+        )
     prompts = [llm_mode.VERSION[r] for r in routes]
     ans = AgentAnswer(
         sections=part.sections, calc=part.calc, cards=part.cards, ask=part.ask,
@@ -433,7 +470,12 @@ async def run_turn(
     ans = check.final(ans, prompt="\n".join(llm_mode.prompt(r) for r in routes) or None)
     interpretation = kb.interpretations.get((part.trade, task.search_text)) if part.trade else None
     ans = house.shape(
-        ans, task, part.trade, vendor_request=getattr(interpretation, "vendor_request", None)
+        ans,
+        task,
+        part.trade,
+        vendor_request=part.vendor_request
+        if part.vendor_request is not None
+        else getattr(interpretation, "vendor_request", None),
     )  # 결론 한 줄 · 이 집 견적서 카드 · 업체에 요청할 말
     new_wait = None
     if ans.ask is not None:

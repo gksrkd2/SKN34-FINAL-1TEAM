@@ -59,6 +59,7 @@ class MaterialComparison(BaseModel):
     criteria: list[ComparisonCriterion]
     quote: str
     price_scope: Literal["relative", "exact"] | None = None
+    needs_confirmation: bool = False
 
 
 class SearchCondition(BaseModel):
@@ -69,6 +70,24 @@ class SearchCondition(BaseModel):
     term: str | None = None
     site_check: str | None = None
     work_stage: Literal["material_storage", "post_installation"] | None = None
+
+
+class InspectionDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    quote: str
+    observation: str
+    installation_time: str | None = None
+    discovery_time: str | None = None
+    location: str | None = None
+
+
+class InquiryDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    quote: str
+    scope: str | None = None
+    contract_request_quote: str | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +123,25 @@ class Conditions:
     cards_reviewed: bool = False
     evidence_focus: str | None = None
     focused_extract: bool = False
+    scope_needs_confirmation: bool = False
+    problem_area: str | None = None
+    surface_needs_confirmation: bool = False
+    surface_kind: Literal["wallpaper", "film", "other"] | None = None
+    inspection_draft: InspectionDraft | None = None
+    inquiry_draft: InquiryDraft | None = None
+
+    @property
+    def continue_waiting(self) -> bool:
+        return (
+            self.inspection_location
+            or bool(self.problem_area)
+            or bool(self.surface_kind)
+            or bool(self.comparison and self.comparison.criteria)
+        )
+
+    @property
+    def followup_trade(self) -> str | None:
+        return "film" if self.surface_kind == "film" else None
 
     @property
     def overlay_scope(self) -> str:
@@ -230,6 +268,13 @@ class Request(BaseModel):
     surface_preparation: Literal["retain", "remove"] | None = None
     search_conditions: list[SearchCondition] = []
     evidence_focus: str | None = None
+    scope_needs_confirmation: bool = False
+    problem_area: str | None = None
+    surface_needs_confirmation: bool = False
+    surface_kind: Literal["wallpaper", "film", "other"] | None = None
+    surface_quote: str | None = None
+    inspection_draft: InspectionDraft | None = None
+    inquiry_draft: InquiryDraft | None = None
 
 
 class TradeMention(BaseModel):
@@ -354,7 +399,40 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
     surface_preparation = None
     furniture_action = None
     requested_work = None
+    problem_area = None
+    scope_needs_confirmation = False
+    surface_needs_confirmation = False
+    surface_kind = None
+    inspection_draft = None
+    inquiry_draft = None
     if request and (quote := request.quote.strip()) and quote in question:
+        if request.inquiry_draft:
+            inquiry = {
+                name: value.strip()
+                if value and value.strip() in question and len(value.strip()) <= 160
+                else None
+                for name, value in request.inquiry_draft.model_dump().items()
+            }
+            if inquiry["quote"]:
+                inquiry_draft = InquiryDraft.model_validate(inquiry)
+        draft = request.inspection_draft
+        if draft:
+            valid = {
+                name: value.strip()
+                if value and value.strip() in question and len(value.strip()) <= 160
+                else None
+                for name, value in draft.model_dump().items()
+            }
+            if valid["quote"] and valid["observation"]:
+                inspection_draft = InspectionDraft.model_validate(valid)
+        surface_quote = (request.surface_quote or "").strip()
+        if surface_quote and surface_quote in question:
+            surface_kind = request.surface_kind
+        surface_needs_confirmation = request.surface_needs_confirmation and not surface_kind
+        area = (request.problem_area or "").strip()
+        if area and len(area) <= 100 and area in question:
+            problem_area = area
+        scope_needs_confirmation = request.scope_needs_confirmation and not problem_area
         lookup_text = " ".join(request.question.split())[:80] or None
         if lookup_text:
             definition_only = request.definition_only
@@ -422,7 +500,11 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
             2 <= len(names) <= 4
             and len(subjects) == len(names)
             and "" not in subjects
-            and all(len(name) <= 24 and name in quote for name in names)
+            and all(
+                len(name) <= 24
+                and (name in quote or (candidate.criteria and name in observed_context))
+                for name in names
+            )
         ):
             comparison = candidate.model_copy(
                 update={"materials": names, "criteria": list(dict.fromkeys(candidate.criteria))}
@@ -459,6 +541,12 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         requested_trades=requested_trades,
         contextual_trades=contextual_trades,
         inspection_location=inspection_location,
+        scope_needs_confirmation=scope_needs_confirmation,
+        problem_area=problem_area,
+        surface_needs_confirmation=surface_needs_confirmation,
+        surface_kind=surface_kind,
+        inspection_draft=inspection_draft,
+        inquiry_draft=inquiry_draft,
         comparison=comparison,
         needs_clarification=not (lookup_text or facts or comparison),
         search_conditions=tuple(search_conditions.values()),

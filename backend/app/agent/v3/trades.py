@@ -22,6 +22,9 @@ class Slot:
     question: str
     options: tuple[str, ...]
     fact: str = ""  # ProjectFacts에서 이 칸을 채우는 필드(있으면 되묻지 않음)
+    interpret_followup: bool = False
+    followup_routes: tuple[tuple[str, str], ...] = ()
+    followup_guidance: str = ""
 
 
 @dataclass(frozen=True)

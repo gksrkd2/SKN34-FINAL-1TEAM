@@ -77,6 +77,7 @@ class Part:
     calc: list[CalcBox] = field(default_factory=list)
     cards: list[UiCard] = field(default_factory=list)
     ask: AskSlot | None = None
+    vendor_request: tuple[str, ...] | None = None
     unknown: list[str] = field(default_factory=list)
     suggest: list[str] = field(default_factory=list)
     used_cards: list[str] = field(default_factory=list)

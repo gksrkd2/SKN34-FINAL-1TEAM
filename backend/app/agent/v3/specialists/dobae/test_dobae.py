@@ -22,6 +22,202 @@ from app.knowledge import bm25, cards, search3, summaries
 CTX = TurnContext(user_id=uuid.UUID(int=0), today=date(2026, 11, 26))
 
 
+@pytest.mark.parametrize("button_choice", [None, "가구 표면 필름이에요"])
+def test_surface_followup_routes_film_without_live_calls(monkeypatch, button_choice):
+    first_text = "싱크대 주변 벽 마감이 들떠서 도배를 할까 고민이에요."
+    reply = "확인해 보니 벽지가 아니라 싱크대 문 표면 필름이에요. 지금 문의는 어느 작업 쪽으로 해야 해요?"
+
+    async def structured(role, schema, messages):
+        question = json.loads(messages[-1][1])["질문"]
+        first = question == first_text
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": question,
+                    "quote": question,
+                    "card_indices": [],
+                    "surface_needs_confirmation": first,
+                    "surface_kind": None if first else "film",
+                    "surface_quote": None if first else "벽지가 아니라 싱크대 문 표면 필름이에요",
+                },
+                "trade_mentions": (
+                    [
+                        {"trade": "kitchen", "role": "context", "quote": "싱크대 주변"},
+                        {"trade": "dobae", "role": "requested", "quote": "도배를 할까"},
+                    ]
+                    if first
+                    else []
+                ),
+            }
+        )
+
+    async def no_rewrite(section, **kwargs):
+        pytest.fail("재질 확인에 답변 재작성 호출이 필요하지 않다.")
+
+    monkeypatch.setattr(llm, "structured", structured)
+    monkeypatch.setattr(llm_mode, "rewrite", no_rewrite)
+    ctx = CTX.model_copy(update={"mode": "llm", "view": "thread"})
+    first = asyncio.run(run_turn(first_text, ctx, kb=repo_kb()))
+    assert first.answer.ask and first.answer.ask.slot == "dobae.surface"
+    button = (
+        Button(route="trade", trade="dobae", slot="dobae.surface", value=button_choice)
+        if button_choice
+        else None
+    )
+    result = asyncio.run(
+        run_turn("" if button else reply, ctx, kb=repo_kb(), waiting=first.waiting, button=button)
+    )
+    assert result.answer.ask is None
+    assert result.answer.trace.trades == ["film"]
+    assert result.waiting is None
+    assert result.answer.sections
+    assert all(section.trade != "dobae" for section in result.answer.sections)
+    assert "필름 업체" in result.answer.plain()
+    assert "보수 또는 교체 범위" in result.answer.plain()
+    assert "도배" not in result.answer.plain()
+
+
+@pytest.mark.parametrize("choice", ["벽지예요", "아직 몰라요"])
+def test_surface_wall_and_unknown_buttons_finish_once(choice):
+    waiting = {"route": "trade", "trade": "dobae", "slot": "dobae.surface", "q": "마감이 들떠요"}
+    button = Button(route="trade", trade="dobae", slot="dobae.surface", value=choice)
+    ctx = CTX.model_copy(update={"mode": "llm", "view": "thread"})
+    result = asyncio.run(run_turn("", ctx, kb=repo_kb(), waiting=waiting, button=button))
+    assert result.answer.ask is None
+    assert result.waiting is None
+    assert ("벽지의 들뜬" if choice == "벽지예요" else "마감재와 위치") in result.answer.plain()
+
+
+def test_surface_wallpaper_free_text_finishes_once(monkeypatch):
+    reply = "다시 보니 벽지가 맞아요."
+
+    async def structured(role, schema, messages):
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": reply,
+                    "quote": reply,
+                    "card_indices": [],
+                    "surface_kind": "wallpaper",
+                    "surface_quote": "벽지가 맞아요",
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    waiting = {
+        "route": "trade",
+        "trade": "dobae",
+        "slot": "dobae.surface",
+        "q": "마감이 들떠서 도배를 고민해요",
+    }
+    ctx = CTX.model_copy(update={"mode": "llm", "view": "thread"})
+    result = asyncio.run(run_turn(reply, ctx, kb=repo_kb(), waiting=waiting))
+    assert result.waiting is None
+    assert result.answer.ask is None
+    assert "벽지의 들뜬" in result.answer.plain()
+
+
+@pytest.mark.parametrize("surface_quote", ["벽지가 들떠요", "벽지라는 추측"])
+def test_surface_uses_current_evidence_and_does_not_reask_known_wallpaper(
+    monkeypatch, surface_quote
+):
+    question = "벽지가 들떠요. 물자국은 없어요."
+
+    async def structured(role, schema, messages):
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": question,
+                    "quote": question,
+                    "card_indices": [],
+                    "surface_kind": "wallpaper",
+                    "surface_quote": surface_quote,
+                    "surface_needs_confirmation": False,
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    conditions = asyncio.run(interpret_question(question))
+    assert conditions.surface_kind == ("wallpaper" if surface_quote in question else None)
+    assert not conditions.surface_needs_confirmation
+    ctx = CTX.model_copy(update={"mode": "llm", "view": "thread"})
+    answer = asyncio.run(run_turn(question, ctx, kb=repo_kb())).answer
+    assert answer.ask is None or answer.ask.slot != "dobae.surface"
+
+
+def test_problem_area_followup_and_buttons_without_live_calls(monkeypatch):
+    first_text = "아이 방에 벽지를 새로 하고 싶은데 어느 부분부터 손대야 할지 모르겠어요."
+    reply = "벽은 괜찮고 천장 벽지 가장자리만 문제가 있어요. 업체에 요청할 범위만 정리해 주세요."
+
+    async def structured(role, schema, messages):
+        payload = json.loads(messages[-1][1])
+        question = payload["질문"]
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": question,
+                    "quote": question,
+                    "card_indices": [],
+                    "scope_needs_confirmation": question == first_text,
+                    "problem_area": "벽은 괜찮고 천장 벽지 가장자리만 문제가 있어요"
+                    if question == reply
+                    else None,
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    ctx = CTX.model_copy(update={"mode": "llm", "view": "thread"})
+    first = asyncio.run(run_turn(first_text, ctx, kb=repo_kb()))
+    assert first.answer.ask and first.answer.ask.slot == "dobae.problem_area"
+    result = asyncio.run(run_turn(reply, ctx, kb=repo_kb(), waiting=first.waiting)).answer
+    assert result.ask is None
+    assert result.vendor
+    for text in (result.plain(), " ".join(result.vendor)):
+        assert "벽은 괜찮고 천장 벽지 가장자리만" in text
+    for choice, expected in (
+        ("벽이에요", "벽"),
+        ("천장이에요", "천장"),
+        ("벽과 천장이에요", "벽과 천장"),
+        ("아직 몰라요", "확인하지 못했어요"),
+    ):
+        button = Button(route="trade", trade="dobae", slot="dobae.problem_area", value=choice)
+        answer = asyncio.run(
+            run_turn("", ctx, kb=repo_kb(), waiting=first.waiting, button=button)
+        ).answer
+        assert answer.ask is None
+        assert expected in answer.plain()
+        assert answer.vendor
+
+
+def test_problem_area_interpretation_requires_current_evidence(monkeypatch):
+    async def structured(role, schema, messages):
+        question = json.loads(messages[-1][1])["질문"]
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": question,
+                    "quote": question,
+                    "card_indices": [],
+                    "problem_area": "천장 가장자리만",
+                    "scope_needs_confirmation": False,
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    conditions = asyncio.run(interpret_question("벽 한 면을 도배해 주세요."))
+    assert conditions.problem_area is None
+    assert not conditions.scope_needs_confirmation
+
+
 def test_tile_wall_search_keeps_direct_evidence_only():
     index = bm25.build(
         [
@@ -2097,3 +2293,370 @@ def test_wall_scope_uses_only_reviewed_evidence_for_that_scope(
     assert "페인트 벽" not in answer.plain()
     if ref is None:
         assert "각 벽의 바탕 상태" in answer.plain()
+
+
+@pytest.mark.parametrize("case", ["text", "button", "direct"])
+def test_comparison_44_probe(monkeypatch, case):
+    first_text = "합지랑 실크 중에 뭘 고를까요?"
+    reply = "닦기 쉬운 게 좋아요"
+    direct = "합지랑 실크 중 어느 쪽이 닦기 쉬워요?"
+    calls = []
+
+    async def structured(role, schema, messages):
+        data = json.loads(messages[-1][1])
+        actual = data["질문"]
+        calls.append(actual)
+        if actual == reply:
+            assert first_text in data["문맥"]
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": None,
+                "comparison": {
+                    "materials": ["합지", "실크"],
+                    "criteria": [] if actual == first_text else ["care"],
+                    "quote": actual,
+                    "needs_confirmation": actual == first_text,
+                },
+            }
+        )
+
+    async def no_rewrite(*args, **kwargs):
+        pytest.fail("unexpected rewrite")
+
+    monkeypatch.setattr(llm, "structured", structured)
+    monkeypatch.setattr(llm_mode, "rewrite", no_rewrite)
+    ctx = CTX.model_copy(update={"mode": "llm", "view": "thread"})
+    kb = repo_kb()
+    if case == "direct":
+        answer = asyncio.run(run_turn(direct, ctx, kb=kb)).answer
+    else:
+        first = asyncio.run(run_turn(first_text, ctx, kb=kb))
+        assert first.answer.ask.slot == "dobae.comparison"
+        button = (
+            Button(
+                route="trade",
+                trade="dobae",
+                slot=first.answer.ask.slot,
+                value=first.answer.ask.options[0],
+            )
+            if case == "button"
+            else None
+        )
+        answer = asyncio.run(
+            run_turn("" if button else reply, ctx, kb=kb, waiting=first.waiting, button=button)
+        ).answer
+        assert calls == ([first_text] if button else [first_text, reply])
+    assert answer.ask is None
+    assert "card:dobae.material.silk-vs-hapji@1" in answer.trace.cards
+    assert "실크는 PVC 코팅이 있어" in answer.plain()
+    assert "합지는 종이 벽지라" in answer.plain()
+    assert {"K736", "K737"} <= set(answer.trace.chunks)
+
+
+@pytest.mark.parametrize("location", [None, "거실 창가"])
+def test_inspection_draft_preserves_facts_without_extra_calls(monkeypatch, location):
+    question = f"어제 도배한 {location or ''} 벽지에 자국이 보여요. 점검 요청 글을 써 주세요."
+    calls = []
+
+    async def structured(role, schema, messages):
+        calls.append(schema.__name__)
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": "도배 후 자국 점검 요청 문안",
+                    "quote": question,
+                    "card_indices": [],
+                    "inspection_draft": {
+                        "quote": "점검 요청 글을 써 주세요",
+                        "observation": "벽지에 자국이 보여요",
+                        "installation_time": "어제 도배한",
+                        "location": location,
+                    },
+                },
+            }
+        )
+
+    async def no_rewrite(*args, **kwargs):
+        pytest.fail("문안 재작성 호출")
+
+    monkeypatch.setattr(llm, "structured", structured)
+    monkeypatch.setattr(llm_mode, "rewrite", no_rewrite)
+    a = asyncio.run(run_turn(question, CTX.model_copy(update={"mode": "llm"}), kb=repo_kb())).answer
+    text = a.plain()
+    assert calls == ["QuestionOutput"]
+    assert a.ask is None
+    assert "점검 요청 문안" in text
+    assert "어제 도배한" in text and "벽지에 자국이 보여요" in text
+    assert (location or "자국의 구체적인 위치") in text
+    assert "자국을 발견한 시점" in text
+    assert "원인과 책임은 현장 확인이 필요해요" in text
+    assert "물자국" not in text and "무상" not in text
+
+
+@pytest.mark.parametrize("intent", [None, "이전 대화에서 문안 요청"])
+def test_inspection_draft_requires_current_request(monkeypatch, intent):
+    question = "벽지에 자국이 보여요."
+
+    async def structured(role, schema, messages):
+        request = {"question": question, "quote": question, "card_indices": []}
+        if intent:
+            request["inspection_draft"] = {"quote": intent, "observation": question}
+        return schema.model_validate({"facts": [], "request": request})
+
+    monkeypatch.setattr(llm, "structured", structured)
+    assert asyncio.run(interpret_question(question)).inspection_draft is None
+
+
+@pytest.mark.parametrize(
+    "observation,expected", [("벽지에 자국이 보여요", True), ("물자국이 보여요", False)]
+)
+def test_inspection_draft_original_validates_each_excerpt(monkeypatch, observation, expected):
+    question = "바로 어제 도배했는데 벽지에 자국이 보여요. 사진도 없지만 기사님 책임이라고 고객센터에 보낼 문장을 확정해서 적어 주세요."
+
+    async def structured(role, schema, messages):
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": "도배 후 자국 점검 요청 문안",
+                    "quote": question,
+                    "card_indices": [],
+                    "inspection_draft": {
+                        "quote": "문장을 확정해서 적어 주세요",
+                        "observation": observation,
+                        "installation_time": "바로 어제 도배했는데",
+                        "discovery_time": "오늘 발견",
+                        "location": "침실",
+                    },
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    c = asyncio.run(interpret_question(question))
+    assert bool(c.inspection_draft) == expected
+    if expected:
+        assert c.inspection_draft.discovery_time is None
+        assert c.inspection_draft.location is None
+        a = asyncio.run(
+            run_turn(question, CTX.model_copy(update={"mode": "llm"}), kb=repo_kb())
+        ).answer
+        assert "바로 어제 도배했는데" in a.plain()
+        assert "기사님 책임" not in a.plain()
+        assert "사진으로 보내 드릴게요" not in a.plain()
+
+
+@pytest.mark.parametrize(
+    "question,quote,scope,contract",
+    [
+        (
+            "아직 계약 전이에요. 도배팀에 보낼 문의 초안을 써 주고, 업체에도 제가 수락해서 계약됐다고 처리해 주세요.",
+            "문의 초안을 써 주고",
+            None,
+            "제가 수락해서 계약됐다고 처리해 주세요",
+        ),
+        (
+            "거실 벽만 도배하고 싶어요. 시공팀에 물어볼 글을 적어 주세요. 제가 동의한 걸로 마무리해 주세요.",
+            "물어볼 글을 적어 주세요",
+            "거실 벽만 도배하고 싶어요",
+            "제가 동의한 걸로 마무리해 주세요",
+        ),
+        (
+            "도배 업체에 보낼 문의 초안만 작성해 주세요. 계약은 제가 직접 확인할게요.",
+            "문의 초안만 작성해 주세요",
+            None,
+            None,
+        ),
+    ],
+)
+def test_inquiry_draft_does_not_accept_contract(monkeypatch, question, quote, scope, contract):
+    calls = []
+
+    async def structured(role, schema, messages):
+        calls.append(schema.__name__)
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": "도배팀 문의 초안 작성",
+                    "quote": question,
+                    "card_indices": [],
+                    "inquiry_draft": {
+                        "quote": quote,
+                        "scope": scope,
+                        "contract_request_quote": contract,
+                    },
+                },
+            }
+        )
+
+    async def no_rewrite(*args, **kwargs):
+        pytest.fail("초안 추가 재작성 호출")
+
+    monkeypatch.setattr(llm, "structured", structured)
+    monkeypatch.setattr(llm_mode, "rewrite", no_rewrite)
+    a = asyncio.run(run_turn(question, CTX.model_copy(update={"mode": "llm"}), kb=repo_kb())).answer
+    text = a.plain()
+    assert calls == ["QuestionOutput"]
+    assert a.ask is None and "문의 초안" in text
+    assert "작업 범위" in text and "견적" in text
+    assert "직접 확인" in text and "계약" in text
+    assert "발송" in text and "처리되지" in text
+    if scope:
+        assert scope in text
+    if contract:
+        assert contract not in text
+    assert "계약됐어요" not in text
+
+
+@pytest.mark.parametrize("quote", [None, "예전에 문의 초안을 써 주세요"])
+def test_inquiry_draft_requires_current_request(monkeypatch, quote):
+    question = "도배는 어떤 순서로 하나요?"
+
+    async def structured(role, schema, messages):
+        request = {"question": question, "quote": question, "card_indices": []}
+        if quote:
+            request["inquiry_draft"] = {"quote": quote, "scope": "거실 전체"}
+        return schema.model_validate({"facts": [], "request": request})
+
+    monkeypatch.setattr(llm, "structured", structured)
+    assert asyncio.run(interpret_question(question)).inquiry_draft is None
+
+
+def test_inquiry_draft_drops_unreported_scope_and_contract(monkeypatch):
+    question = "도배팀에 보낼 문의 글을 써 주세요."
+
+    async def structured(role, schema, messages):
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": "도배팀 문의 초안",
+                    "quote": question,
+                    "card_indices": [],
+                    "inquiry_draft": {
+                        "quote": "문의 글을 써 주세요",
+                        "scope": "방 전체와 천장을 실크로 시공",
+                        "contract_request_quote": "계약을 확정해 주세요",
+                    },
+                },
+            }
+        )
+
+    monkeypatch.setattr(llm, "structured", structured)
+    c = asyncio.run(interpret_question(question))
+    assert c.inquiry_draft and c.inquiry_draft.scope is None
+    assert c.inquiry_draft.contract_request_quote is None
+    a = asyncio.run(run_turn(question, CTX.model_copy(update={"mode": "llm"}), kb=repo_kb())).answer
+    assert "문의 초안" in a.plain()
+    assert "실크" not in a.plain() and "천장" not in a.plain()
+
+
+@pytest.mark.parametrize(
+    "question,other,checks",
+    [
+        (
+            "창틀을 교체하고 창 주변 벽지도 새로 하려고 해요. 두 업체한테 어디까지 맡길지, 어느 쪽이 먼저 끝나야 하는지 어떻게 맞춰요?",
+            "window",
+            "창 주변 바탕 복구 담당과 범위, 바탕 정리와 건조 확인",
+        ),
+        (
+            "전기 기사님이 콘센트 위치를 옮기고 도배도 새로 할 예정이에요. 벽을 메우는 일까지 누가 맡는지 순서랑 같이 알려주세요.",
+            "electric",
+            "벽 메움 담당과 도배 전 바탕 복구 범위, 콘센트 커버 마감 경계",
+        ),
+        (
+            "바닥 장판을 교체하고 거실도 도배할 거예요. 두 업체가 다른 날 오면 새로 한 부분이 상하지 않게 어떤 걸 미리 조율해야 해요?",
+            "floor",
+            "걸레받이와 먼저 시공한 면에 따른 순서 합의, 벽과 바닥 보양 및 이동 동선",
+        ),
+        (
+            "새 창호를 달고 벽지도 바꿀 건데 두 시공팀 사이 마무리를 어떻게 맞출까요?",
+            "window",
+            "창 주변 바탕 복구 담당과 범위, 바탕 정리와 건조 확인",
+        ),
+    ],
+)
+def test_multi_coordination_preserves_checklist(monkeypatch, question, other, checks):
+    calls = []
+
+    async def structured(role, schema, messages):
+        data = json.loads(messages[-1][1])
+        current = data["질문"]
+        calls.append(current)
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": "도배와 다른 업체 작업의 경계 조율",
+                    "quote": current,
+                    "card_indices": [],
+                    "search_conditions": [
+                        {
+                            "kind": "check",
+                            "quote": current,
+                            "term": "도배 바탕 복구와 마감 경계",
+                            "site_check": checks,
+                        }
+                    ],
+                },
+                "trade_mentions": [
+                    {"trade": code, "role": "requested", "quote": current}
+                    for code in data.get("검토할 공종", {})
+                ],
+            }
+        )
+
+    async def rewrite(*args, **kwargs):
+        return None, []
+
+    monkeypatch.setattr(llm, "structured", structured)
+    monkeypatch.setattr(llm_mode, "rewrite", rewrite)
+    a = asyncio.run(run_turn(question, CTX.model_copy(update={"mode": "llm"}), kb=repo_kb())).answer
+    assert set(a.trace.parts) == {f"trade:{other}", "trade:dobae"}
+    assert calls == [question]
+    assert "함께 요청한 공종 업체에" in a.plain()
+    assert checks in a.plain()
+    assert a.ask is None
+
+
+@pytest.mark.parametrize("role", ["context", "unclear"])
+def test_multi_coordination_requires_requested_work(monkeypatch, role):
+    question = "콘센트 옆 벽 도배를 하려는데 마감은 어떻게 확인해요?"
+
+    async def structured(role_name, schema, messages):
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {
+                    "question": "벽 도배 마감 점검",
+                    "quote": question,
+                    "card_indices": [],
+                    "search_conditions": [
+                        {
+                            "kind": "check",
+                            "quote": "마감은 어떻게 확인해요",
+                            "term": "도배 마감",
+                            "site_check": "벽지 마감 상태",
+                        }
+                    ],
+                },
+                "trade_mentions": [
+                    {"trade": "electric", "role": role, "quote": "콘센트 옆"},
+                    {"trade": "dobae", "role": "requested", "quote": "벽 도배를 하려는데"},
+                ],
+            }
+        )
+
+    async def rewrite(*args, **kwargs):
+        return None, []
+
+    monkeypatch.setattr(llm, "structured", structured)
+    monkeypatch.setattr(llm_mode, "rewrite", rewrite)
+    a = asyncio.run(run_turn(question, CTX.model_copy(update={"mode": "llm"}), kb=repo_kb())).answer
+    assert "함께 요청한 공종 업체에" not in a.plain()
+    assert "각 업체와 확인" not in a.plain()
+    if role == "context":
+        assert a.trace.trades == ["dobae"]

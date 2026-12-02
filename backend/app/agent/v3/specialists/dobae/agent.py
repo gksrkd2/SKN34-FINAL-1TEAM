@@ -260,6 +260,121 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
         # 선택지 버튼은 해석 호출을 건너뛰므로 입력 문장을 다시 규칙으로 판정하지 않는다.
         kb = replace(kb, interpretations={**kb.interpretations, key: Conditions()})
     conditions = conditions_for(kb, question)
+    coordinating = "dobae" in conditions.requested_trades and len(conditions.requested_trades) > 1
+    if use_model and conditions.inquiry_draft and not task.policy:
+        draft = conditions.inquiry_draft
+        lines = ["도배팀에 보낼 문의 초안"]
+        if draft.scope:
+            lines.append(f"희망하는 작업은 ‘{draft.scope}’입니다.")
+        lines.extend(
+            [
+                "도배를 상담받고 싶어요. 실측 가능 여부와 작업 범위, 자재 선택, 견적에 포함되는 항목을 알려 주세요.",
+                "계약 조건을 검토한 뒤 진행 여부를 직접 확인해 답변드리겠습니다.",
+                "이 답변으로 업체 발송이나 계약 수락·확정이 처리되지는 않아요. 초안 내용을 검토하고 업체와 조건을 직접 확인한 뒤 진행해 주세요.",
+            ]
+        )
+        if draft.contract_request_quote:
+            lines.append("요청하신 계약 처리는 직접 확인과 수락 절차가 필요해요.")
+        part = Part(route="trade", trade="dobae")
+        part.vendor_request = ()
+        part.add(
+            templates.section(lines, title="[도배]", route="trade", trade="dobae"), "\n".join(lines)
+        )
+        return part
+    if (
+        use_model
+        and conditions.inspection_draft
+        and set(task.policy) <= {"defect_judgement", "my_house"}
+    ):
+        draft = conditions.inspection_draft
+        reported = [
+            f"{label} ‘{value}’"
+            for label, value in (
+                ("시공 시점", draft.installation_time),
+                ("발견 시점", draft.discovery_time),
+                ("위치", draft.location),
+            )
+            if value
+        ]
+        lines = ["원인과 책임은 현장 확인이 필요해요.", "점검 요청 문안"]
+        lines.extend(reported)
+        lines.extend(
+            [
+                f"관찰한 상태는 ‘{draft.observation}’입니다. 상태와 원인을 점검하고 필요한 조치를 안내해 주세요.",
+                "발송 전에 관찰 내용과 사진 유무를 확인해 주세요.",
+            ]
+        )
+        missing = []
+        if not draft.location:
+            missing.append("자국의 구체적인 위치")
+        if not draft.discovery_time:
+            missing.append("자국을 발견한 시점")
+        if missing:
+            lines.append(f"문안을 보낼 때 {', '.join(missing)}을 확인해 적어 주세요.")
+        part = Part(route="trade", trade="dobae")
+        part.vendor_request = ()
+        part.add(
+            templates.section(lines, title="[도배]", route="trade", trade="dobae"), "\n".join(lines)
+        )
+        return part
+    if not task.policy and (conditions.surface_needs_confirmation or task.slot == "dobae.surface"):
+        part = Part(route="trade", trade="dobae")
+        slot = next(slot for slot in BY_CODE["dobae"].slots if slot.key == "dobae.surface")
+        if not task.slot:
+            part.ask = AskSlot(
+                trade="dobae", slot=slot.key, question=slot.question, options=list(slot.options)
+            )
+            lines = ["현장 확인 전에는 마감재와 필요한 작업을 확정하기 어려워요.", slot.question]
+        elif conditions.surface_kind == "wallpaper" or task.value == "벽지예요":
+            lines = [
+                "벽지의 들뜬 위치와 상태를 사진으로 남겨 도배 업체에 보여 주세요. 실측 후 필요한 작업 범위를 확인해 주세요."
+            ]
+        else:
+            lines = [
+                "마감재와 위치를 먼저 확인해 주세요. 사진을 남겨 해당 마감재를 취급하는 업체에 문의해 보세요."
+            ]
+        part.vendor_request = ()
+        part.add(
+            templates.section(lines, title="[도배]", route="trade", trade="dobae"), "\n".join(lines)
+        )
+        return part
+    if not task.policy and (
+        conditions.scope_needs_confirmation or task.slot == "dobae.problem_area"
+    ):
+        part = Part(route="trade", trade="dobae")
+        slot = next(slot for slot in BY_CODE["dobae"].slots if slot.key == "dobae.problem_area")
+        if not task.slot:
+            part.ask = AskSlot(
+                trade="dobae", slot=slot.key, question=slot.question, options=list(slot.options)
+            )
+            part.add(
+                templates.section([slot.question], title="[도배]", route="trade", trade="dobae"),
+                slot.question,
+            )
+            return part
+        area = conditions.problem_area or {
+            "벽이에요": "벽",
+            "천장이에요": "천장",
+            "벽과 천장이에요": "벽과 천장",
+        }.get(task.value or "")
+        if area:
+            lines = [
+                f"말씀하신 범위는 ‘{area}’입니다. 실측 때 해당 부위의 상태와 필요한 보수 범위를 확인해 주세요.",
+                "보수 방법과 비용은 현장 확인 후 업체와 상의해 주세요.",
+            ]
+            part.vendor_request = (
+                f"‘{area}’ 범위를 확인하고 필요한 보수 방법을 알려 주세요.",
+                "작업 범위와 비용을 견적서에 따로 적어 주세요.",
+            )
+        else:
+            lines = [
+                "문제 부위를 아직 확인하지 못했어요. 실측 때 벽과 천장의 상태와 필요한 작업 범위를 확인해 주세요."
+            ]
+            part.vendor_request = ("실측 때 벽과 천장의 상태와 필요한 작업 범위를 확인해 주세요.",)
+        part.add(
+            templates.section(lines, title="[도배]", route="trade", trade="dobae"), "\n".join(lines)
+        )
+        return part
     tile = conditions.tile_surface
     material_comparison = conditions.comparison
     if (
@@ -349,7 +464,42 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
                 update={"keys": [question], "caution": None, "ask": None, "calc": [], "actions": []}
             )
             return run_common(task, replace(kb, cards=build([card], kb.cards.version)))
-        if not task.slot and known_pair and comparison and (not blocked or relative_price):
+        followup = task.slot == "dobae.comparison"
+        button_criteria = {
+            "관리하기 쉬워요": "care",
+            "가격이 중요해요": "price",
+            "질감이 중요해요": "texture",
+            "내구성이 중요해요": "durability",
+        }
+        if followup and material_comparison is None and task.value in button_criteria:
+            known_pair = all(name in task.asked for name in ("합지", "실크"))
+            comparison, criteria, general = True, {button_criteria[task.value]}, False
+            if criteria == {"price"} and blocked == {"price"}:
+                relative_price = True
+        if (
+            use_model
+            and not task.slot
+            and not task.policy
+            and known_pair
+            and material_comparison
+            and material_comparison.needs_confirmation
+            and not criteria
+        ):
+            slot = next(slot for slot in BY_CODE["dobae"].slots if slot.key == "dobae.comparison")
+            part = Part(route="trade", trade="dobae")
+            part.ask = AskSlot(
+                trade="dobae", slot=slot.key, question=slot.question, options=list(slot.options)
+            )
+            part.add(
+                templates.section([slot.question], route="trade", trade="dobae"), slot.question
+            )
+            return part
+        if (
+            (not task.slot or followup)
+            and known_pair
+            and comparison
+            and (not blocked or relative_price)
+        ):
             base_card = kb.cards.by_id.get("dobae.material.silk-vs-hapji")
             card = _comparison_card(base_card, question, criteria, general) if base_card else None
             if card is not None:
@@ -410,7 +560,7 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
             and not task.slot
             and not blocked
             and not (conditions.definition_only or conditions.duration_only)
-            and (part.unknown or conditions.cards_reviewed)
+            and (part.unknown or conditions.cards_reviewed or coordinating)
         ):
             site_checks = list(
                 dict.fromkeys(c.site_check for c in conditions.search_conditions if c.site_check)
@@ -426,7 +576,12 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
                 if conditions.requested_work and not site_checks:
                     site_checks.append("요청한 작업의 시공 가능 여부와 작업 범위")
             if site_checks:
-                lines = [f"업체에는 {', '.join(site_checks)} 등을 확인해 달라고 요청해 보세요."]
+                recipient = "함께 요청한 공종 업체에" if coordinating else "업체에는"
+                lines = [f"{recipient} {', '.join(site_checks)} 등을 확인해 달라고 요청해 보세요."]
+                if coordinating:
+                    lines.append(
+                        "현장마다 달라지는 작업 순서와 담당 범위는 각 업체와 확인하고, 합의한 내용을 견적서에 적어 주세요."
+                    )
                 if part.unknown:
                     lines.insert(
                         0, "이 현장 조건에 어떻게 적용할지는 자료만으로 확인하기 어려워요."
