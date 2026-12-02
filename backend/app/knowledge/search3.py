@@ -7,22 +7,25 @@ bm25.search는 도배 · 목공 두 공정만 알아서 다른 공종 조각을 
 
 from collections.abc import Mapping
 from time import perf_counter
+from weakref import ReferenceType, ref
 
 from app.knowledge import bm25, search_diagnostics
 
-_scope_cache: dict[int, tuple[Mapping[str, str], dict[str, frozenset[str]]]] = {}
+_scope_cache: dict[
+    int, tuple[ReferenceType[bm25.Index], Mapping[str, str], dict[str, frozenset[str]]]
+] = {}
 
 
 def scopes(ix: bm25.Index, tags: Mapping[str, str]) -> dict[str, frozenset[str]]:
     """조각 번호 → 공종 코드 묶음(표시가 없거나 공통뿐이면 {'common'}). 색인마다 한 번 만든다."""
     hit = _scope_cache.get(id(ix))
-    if hit and hit[0] is tags:
-        return hit[1]
+    if hit and hit[0]() is ix and hit[1] is tags:
+        return hit[2]
     out: dict[str, frozenset[str]] = {}
     for x in ix.items:
         got = {tags.get(t) for t in x.chunk.trades} - {None, "common"}
         out[x.chunk.ref] = frozenset(got) if got else frozenset({"common"})  # type: ignore[arg-type]
-    _scope_cache[id(ix)] = (tags, out)
+    _scope_cache[id(ix)] = (ref(ix), tags, out)
     return out
 
 

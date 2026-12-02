@@ -1,6 +1,19 @@
+from weakref import ref
+
 import pytest
 
 from app.knowledge import bm25, search3, search_diagnostics
+
+
+def test_scopes_rebuilds_when_cached_index_is_different(monkeypatch):
+    tags = {"도배": "dobae", "목공": "mokgong"}
+    docs = {"doc": bm25.Doc(kind="kcs")}
+    old = bm25.build([bm25.Chunk("K1", "doc", "바탕", trades=("도배",))], docs)
+    current = bm25.build([bm25.Chunk("K1", "doc", "바탕", trades=("도배", "목공"))], docs)
+    old_scopes = search3.scopes(old, tags)
+    monkeypatch.setitem(search3._scope_cache, id(current), (ref(old), tags, old_scopes))
+
+    assert search3.scopes(current, tags)["K1"] == frozenset({"dobae", "mokgong"})
 
 
 def _index():
