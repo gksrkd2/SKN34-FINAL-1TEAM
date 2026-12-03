@@ -36,7 +36,7 @@ from app.visit.models import (
 from app.visit.schemas import StateTagOut, VendorNextOut, VisitNextOut
 
 LATE_KEEP_DAYS = 7  # 답 기한이 지난 요청을 '할 일'에 '! 답 기한 지남'으로 두는 날 (그 뒤에는 끝남)
-TRADE = {"dobae": "도배", "mokgong": "목공"}
+TRADE = {"dobae": "도배", "mokgong": "목공", "floor": "마루", "tile": "타일"}
 SCOPE = {"full": "전체", "partial": "부분"}
 HOUSE = {"apt": "아파트"}
 HALF = {"am": "오전", "pm": "오후"}

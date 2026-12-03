@@ -25,7 +25,7 @@ from app.vendor.models import (
     REVIEW_LINKS_MAX,
 )
 
-Trade = Literal["dobae", "mokgong"]
+Trade = Literal["dobae", "mokgong", "floor", "tile"]
 # 전화 · 문자 · 카카오톡 채널 · 홈페이지 상담
 ContactMethod = Literal["phone", "sms", "kakao", "web"]
 FaqKey = Literal["process", "pricing", "extra_cost", "duration", "as_refund"]
@@ -100,7 +100,7 @@ class ApplicationFields(BaseModel):
     biz_name: str = Field(max_length=100, description="상호")
     owner_name: str = Field(max_length=50, description="대표자 이름")
     phone: str = Field(max_length=20, description="휴대폰 (승인 뒤 실측을 요청한 고객에게 보인다)")
-    trades: list[Trade] = Field(min_length=1, max_length=2)
+    trades: list[Trade] = Field(min_length=1, max_length=5)
     areas: list[AreaIn] = Field(min_length=1, max_length=100)
 
     _biz = field_validator("biz_name")(_biz_name)
@@ -357,7 +357,7 @@ class ProfileIn(BaseModel):
     phone: str = Field(max_length=20)
     address: Annotated[Text, Field(max_length=200)] | None = None
     site_url: str | None = None
-    trades: list[Trade] = Field(min_length=1, max_length=2)
+    trades: list[Trade] = Field(min_length=1, max_length=5)
     areas: list[AreaIn] = Field(min_length=1, max_length=100)
     contact_method: ContactMethod
     contact_url: str | None = Field(
@@ -671,10 +671,10 @@ class EstimateV3LineOut(BaseModel):
 class EstimateV3Out(BaseModel):
     """가견적 v3 (믿집 계산). 간이 · 면세 업체는 부가세 0(L02)."""
 
-    rows_ver: Literal["dobae_v3"]
+    rows_ver: Literal["dobae_v3", "mokgong_v3"]
     set_id: uuid.UUID | None = Field(description="쓴 확인 묶음 (요청 때 고정한다)")
     version: int | None
-    grade: Literal["economy", "basic"]
+    grade: Literal["economy", "basic"] | None = Field(description="도배 벽지 (목공은 비움)")
     tax_kind: TaxKind
     lines: list[EstimateV3LineOut]
     supply: int
@@ -690,14 +690,16 @@ class EstimateV3Out(BaseModel):
 class PricesV3Out(BaseModel):
     """업체 단가표 화면 v3 (D02). 옛 v2 묶음만 있으면 빈 v3 표 + 안내(needs_setup)"""
 
-    rows_ver: Literal["dobae_v3"]
+    rows_ver: Literal["dobae_v3", "mokgong_v3"]
     version: int = Field(
         description="지금 확인 묶음 판 (없으면 0). 확인할 때 base_version으로 보낸다"
     )
     confirmed_at: datetime | None
     needs_setup: bool = Field(description="v3 단가를 아직 확인하지 않았어요")
     lines: list[PriceRowV3Out]
-    example: EstimateV3Out | None = Field(description="예시 집(공급 69.4㎡ · 실크) 가견적")
+    example: EstimateV3Out | None = Field(
+        description="예시 집(공급 69.4㎡ · 도배 실크 · 목공 몰딩 · 걸레받이 · 문) 가견적"
+    )
     example_home: str = Field(
         description="예시 집 이름 '공급 69.4㎡ 집' (D02 열 '… 집이면' · 아래 '… 집 가견적')"
     )
@@ -807,6 +809,15 @@ class OpenDaysIn(BaseModel):
         return self
 
 
+class OpenHolidayOut(BaseModel):
+    day: date
+    name: str
+
+
 class OpenDaysOut(BaseModel):
     open_weekdays: list[int]
     off_days: list[date]
+    holidays: list[OpenHolidayOut] = Field(
+        default=[],
+        description="영업일 달력에 보여 줄 공휴일(이번 달 1일부터 1년, refprice.holidays)",
+    )

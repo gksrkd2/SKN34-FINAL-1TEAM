@@ -5,6 +5,6 @@ import { HeaderBar, type PhoneHeader } from "./HeaderBar";
 import { getShellData } from "./who";
 
 export async function AppHeader({ phone, only, admin = false }: { phone?: PhoneHeader; only?: "web" | "phone"; admin?: boolean }) {
-  const { session, unread } = await getShellData();
-  return <HeaderBar session={session} admin={admin || session?.role === "admin"} unread={unread} phone={phone} only={only} />;
+  const { session, unread, chatUnread } = await getShellData();
+  return <HeaderBar session={session} admin={admin || session?.role === "admin"} unread={unread} chatUnread={chatUnread} phone={phone} only={only} />;
 }

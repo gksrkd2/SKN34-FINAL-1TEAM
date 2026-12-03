@@ -10,3 +10,48 @@
 /* 폰 · 태블릿만 아래 단추 띠(웹은 오른쪽 칸에 단추). display: contents라 띠가 화면 끝에 그대로 붙어요 */
 .phoneBar { display: contents; }
 @media (min-width: 1024px) { .phoneBar { display: none; } }
+.declineRow { display: flex; justify-content: flex-end; }
+/* 기간 답하기 요청 내용: 사진은 작게(달력이 첫 화면에 보이게) */
+.brief ul { grid-template-columns: repeat(auto-fill, 88px); }
+
+/* ── 실측 기간 답하기(시안 2026-11-29): 머리 · 정보 띠 · [두 달 달력 | 보낼 기간 · 재재] ── */
+.crumbs { display: none; align-items: center; gap: 6px; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.crumbs a { color: var(--mj-text-mute); text-decoration: none; }
+.crumbs b { color: var(--mj-text-sub); font-weight: var(--mj-weight-semibold); }
+.headRow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.pageT { margin: 0; font-size: var(--mj-type-title); font-weight: var(--mj-weight-heavy); color: var(--mj-text); }
+.dueB { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 6px; background: var(--mj-danger-weak); color: var(--mj-danger); font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); }
+.strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0; padding: 12px 16px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); }
+.strip div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.strip dt { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.strip dd { margin: 0; font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.pgrid { display: flex; flex-direction: column; gap: 12px; }
+.pcard { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); min-width: 0; }
+.calHead { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; }
+.pside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sideL { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.sideBig { font-size: var(--mj-type-title-s); font-weight: var(--mj-weight-heavy); color: var(--mj-text); }
+.sideRows { margin: 0; padding: 8px 0; border-top: 1px solid var(--mj-line-soft); border-bottom: 1px solid var(--mj-line-soft); }
+.sideRows div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: var(--mj-type-caption); }
+.sideRows dt { color: var(--mj-text-mute); }
+.sideRows dd { margin: 0; color: var(--mj-text); font-weight: var(--mj-weight-semibold); }
+.warnV { color: var(--mj-danger) !important; }
+.noBtn { align-self: center; min-height: 36px; padding: 0 12px; border: 0; background: transparent; color: var(--mj-text-sub); font: inherit; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); cursor: pointer; }
+.noBtn:hover { color: var(--mj-text); text-decoration: underline; }
+.jjBox { padding: 10px 12px; border-radius: var(--mj-radius-group); background: var(--mj-primary-weak); }
+
+@media (min-width: 1024px) {
+  .crumbs { display: flex; }
+  .strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pgrid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+}
+.jjBox { display: flex; flex-direction: column; gap: 8px; padding: 6px; }
+.jjBtn { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px; border: 0; border-radius: var(--mj-radius-field); background: transparent; color: var(--mj-primary); font: inherit; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); text-align: left; cursor: pointer; }
+.jjBtn svg { margin-left: auto; }
+.jjTag { padding: 1px 6px; border-radius: 4px; background: var(--mj-badge-wait-bg); color: var(--mj-badge-wait-fg); font-size: var(--mj-type-caption); }
+/* 요청 한 건 페이지(시안 11-30): 보낼 기간 칸 아래쪽 · 재재 띠 */
+.sideBig { display: block; }
+.sideFoot { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+.dueLine { display: flex; justify-content: space-between; gap: 8px; margin: 0; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.dueLine b { color: var(--mj-danger); font-weight: var(--mj-weight-semibold); }
+.jjBar { padding: 10px 14px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); }

@@ -37,7 +37,7 @@ function DayButton({ day, modifiers, children, ...rest }: DayButtonProps) {
   );
 }
 
-export function PeriodCalendar({ value, onChange, today, wish, taken, month, wide, label }: {
+export function PeriodCalendar({ value, onChange, today, wish, taken, month, wide, label, months = 1, readOnly = false }: {
   value: Period;
   onChange: (p: Period) => void;
   today: string;
@@ -47,6 +47,10 @@ export function PeriodCalendar({ value, onChange, today, wish, taken, month, wid
   /** 웹 큰 달력(D14) */
   wide?: boolean;
   label: string;
+  /** 웹에서 나란히 보여 줄 달 수(실측 기간 답하기 시안: 2) */
+  months?: number;
+  /** 지난 단계 보기: 눌러도 바뀌지 않아요 */
+  readOnly?: boolean;
 }) {
   const t = toDate(today);
   const notes = useMemo(() => {
@@ -91,17 +95,18 @@ export function PeriodCalendar({ value, onChange, today, wish, taken, month, wid
 
   return (
     <Notes.Provider value={notes}>
-      <div className={`${s.cal} ${wide ? s.wide : ""}`} role="group" aria-label={label}>
+      <div className={`${s.cal} ${wide ? s.wide : ""} ${months > 1 ? s.multi : ""}`} role="group" aria-label={label}>
         <DayPicker
           locale={ko}
           weekStartsOn={0}
           today={t}
           defaultMonth={month ? toDate(month) : t}
-          disabled={[{ before: t }]}
+          numberOfMonths={months}
+          disabled={readOnly ? [] : [{ before: t }]}
           showOutsideDays={false}
           modifiers={modifiers}
           modifiersClassNames={modifiersClassNames}
-          onDayClick={(d, m) => { if (!m.disabled) onChange(nextPeriod(value, toIso(d))); }}
+          onDayClick={(d, m) => { if (!m.disabled && !readOnly) onChange(nextPeriod(value, toIso(d))); }}
           formatters={{ formatCaption: (d: Date) => `${d.getFullYear()}년 ${d.getMonth() + 1}월` }}
           labels={{ labelDayButton: labelDay, labelNext: () => "다음 달", labelPrevious: () => "이전 달" }}
           components={{

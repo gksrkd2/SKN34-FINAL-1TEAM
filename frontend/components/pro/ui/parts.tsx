@@ -4,6 +4,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "@/components/ui/Icon";
+import { dateShort, dueState, dueText, timeSeoul } from "@/lib/format";
 import s from "./parts.module.css";
 
 const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(" ");
@@ -40,6 +41,18 @@ export function Eyebrow({ children, as: Tag = "p" }: { children: ReactNode; as?:
 /** 각주 · 기한 한 줄(13~14). red: 기한 안내(9판 k-sm red) */
 export function Small({ children, red, className }: { children: ReactNode; red?: boolean; className?: string }) {
   return <p className={cx(s.sm, red && s.red, className)}>{children}</p>;
+}
+
+/** 기한 알약(시계 + '내일 21:40까지 답해요'). 지남은 빨강, 오늘 · 내일은 파랑, 그 밖은 회색. 시각은 서버 값 그대로예요 */
+export function Due({ at, now, verb, extra }: { at: string; now: string; /** '답해요' · '올려요' */ verb: string; extra?: string }) {
+  const st = dueState(at, now);
+  const text = st === "over" ? `${dateShort(at)} ${timeSeoul(at)} 기한이 지났어요` : `${dueText(at, { now, relative: true })} ${verb}`;
+  return (
+    <p className={cx(s.due, st === "over" ? s.dueOver : st === "near" ? s.dueNear : null)}>
+      <Icon name="clock" size={16} />
+      <span className="mj-num">{text}{extra ? ` · ${extra}` : ""}</span>
+    </p>
+  );
 }
 
 /** 줄 목록(왼쪽 이름 · 아래 설명, 오른쪽 값). 누를 줄이면 줄 전체가 링크(›) */

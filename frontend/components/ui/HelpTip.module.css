@@ -22,3 +22,6 @@
   .web { display: inline-flex; }
   .phone { display: none; }
 }
+/* push: 칸 이름 줄 아래로 밀어내며 펼쳐요(덮지 않게). 부르는 쪽 줄은 flex-wrap: wrap */
+.push { display: contents; }
+.push .pop { position: static; flex-basis: 100%; width: auto; max-width: none; margin-top: 4px; box-shadow: 0 0 0 1px var(--mj-line); }

@@ -6,11 +6,11 @@ import { HeaderBar } from "./HeaderBar";
 import { getShellData } from "./who";
 
 export async function SiteHeader({ variant = "user" }: { variant?: "user" | "admin" }) {
-  const { session, unread } = await getShellData();
+  const { session, unread, chatUnread } = await getShellData();
   const admin = variant === "admin";
   return (
     <>
-      <HeaderBar session={session} admin={admin} unread={admin ? 0 : unread} legacy sticky={false} />
+      <HeaderBar session={session} admin={admin} unread={admin ? 0 : unread} chatUnread={admin ? 0 : chatUnread} legacy sticky={false} />
       {session?.role === "customer" ? <AskLauncher /> : null}
     </>
   );

@@ -28,6 +28,9 @@ from app.schedule.schemas import (
     DoneIn,
     ExtraIn,
     ExtraPreviewOut,
+    FinalQuoteIn,
+    FinalQuoteOut,
+    FinalQuotesOut,
     InboxPageOut,
     JobOut,
     LogItemOut,
@@ -46,7 +49,7 @@ from app.visit.schemas import InboxSummaryOut, ReselectOut
 
 router = APIRouter(tags=["공정표 · 업체 확정"])
 customer_only = require_role("customer")
-Trade = Literal["dobae", "mokgong"]
+Trade = Literal["dobae", "mokgong", "floor", "tile"]
 ICS = {200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}}
 PHOTO = {200: {"content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}}}
 
@@ -534,3 +537,57 @@ async def job_log(
     s: AsyncSession = Session,
 ) -> list[LogItemOut]:
     return await service.job_log(s, vendor, deal_id)
+
+
+# ---- 최종견적서(12/2 #286) ----
+
+
+@router.post(
+    "/vendor/deals/{deal_id}/final-quotes",
+    response_model=FinalQuoteOut,
+    status_code=201,
+    summary="최종견적서 올리기: 파일 + 낼 금액 · 부가세 방식 · 끝난 날 (공사 날짜가 정해진 내 확정 건)",
+)
+async def send_final_quote(
+    deal_id: uuid.UUID,
+    data: FinalQuoteIn,
+    vendor: User = Depends(approved_vendor),
+    s: AsyncSession = Session,
+) -> FinalQuoteOut:
+    return await service.send_final_quote(s, vendor, deal_id, data, today_seoul())
+
+
+@router.get(
+    "/vendor/deals/{deal_id}/final-quotes",
+    response_model=list[FinalQuoteOut],
+    summary="내가 올린 최종견적서 버전들 (최근 먼저)",
+)
+async def vendor_final_quotes(
+    deal_id: uuid.UUID, vendor: User = Depends(approved_vendor), s: AsyncSession = Session
+) -> list[FinalQuoteOut]:
+    return await service.vendor_final_quotes(s, vendor, deal_id)
+
+
+@router.get(
+    "/projects/{project_id}/final-quotes",
+    response_model=FinalQuotesOut,
+    summary="공정별 최종견적서 · 확정 금액 대비 변경 · 합계 (믿집 계산, 내 공사만)",
+)
+async def final_quotes(
+    project_id: uuid.UUID, user: User = Depends(customer_only), s: AsyncSession = Session
+) -> FinalQuotesOut:
+    return await service.final_quotes_for(s, user, project_id)
+
+
+@router.get(
+    "/projects/{project_id}/final-quotes/{final_id}/files/{file_id}",
+    summary="받은 최종견적서 파일 보기 (그 집 고객만)",
+)
+async def final_quote_file(
+    project_id: uuid.UUID,
+    final_id: uuid.UUID,
+    file_id: uuid.UUID,
+    user: User = Depends(customer_only),
+    s: AsyncSession = Session,
+) -> Response:
+    return await service.final_quote_file(s, user, project_id, final_id, file_id)

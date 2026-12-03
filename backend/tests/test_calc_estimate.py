@@ -4,9 +4,9 @@ from decimal import Decimal
 
 import pytest
 
-from app.calc import dobae, mokgong
+from app.calc import dobae, floor, mokgong, tile
 from app.calc.estimate import PRICE_ROWS, StdLine, VendorPrice, estimate, price_key
-from app.refprice.book import DOBAE_2026H2, MOKGONG_2026H2
+from app.refprice.book import DOBAE_2026H2, FLOOR_2026H2, MOKGONG_2026H2, TILE_2026H2
 
 MARU = {  # 시안 예시 업체의 도배 단가 (부가세 빼고)
     "wall": VendorPrice(6650),
@@ -104,6 +104,11 @@ def test_price_rows_match_calc_lines():
         mokgong.MokgongInput(Decimal("105.8"), "supply", items, True, 3), MOKGONG_2026H2
     )
     lines += [("mokgong", None, ln) for ln in m.lines]
+    for kind in ("maru", "deco"):
+        f = floor.quote(floor.FloorInput(Decimal("105.8"), "supply", kind, True), FLOOR_2026H2)
+        lines += [("floor", None, ln) for ln in f.lines]
+    t = tile.quote(tile.TileInput(Decimal("105.8"), "supply", tile.ITEMS, True), TILE_2026H2)
+    lines += [("tile", None, ln) for ln in t.lines]
     # v3 줄(dobae_v3, 1201~1208)은 표준견적서 줄이 아니라 계산 엔진 수량(QtyV3)으로 센다(test_v3_calc_estimate_*)
     rows = {(t, r.key): r for t, rs in PRICE_ROWS.items() if t != "dobae_v3" for r in rs}
     seen = set()

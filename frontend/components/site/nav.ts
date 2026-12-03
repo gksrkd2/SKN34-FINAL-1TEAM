@@ -9,21 +9,24 @@ export type NavItem = { id: string; href: string; label: string };
 export type TabItem = NavItem & { icon: IconName; count?: "notify" };
 
 /** 웹 머리 메뉴(≥768). '표준견적서 받기'는 copy-fixes CF-09(믿집 견적이 셋이라 업체 견적으로 읽히지 않게) */
+// 12/1 시안: '표준견적서 받기' → '인테리어 받기' → 12/2 시안 '인테리어 시작'(손님 메뉴에 시장견적서). 진행 중 공사가 있어도 같은 화면에 머물지 않게 새로 시작(/start)으로 가요
 export const NAV: Record<HeaderKind, NavItem[]> = {
   guest: [
-    { id: "start", href: "/assistant", label: "표준견적서 받기" },
+    { id: "start", href: "/assistant?new=1", label: "인테리어 시작" },
+    { id: "estimate", href: "/estimate", label: "시장견적서" },
     { id: "guide", href: "/guide", label: "백과" },
     { id: "faq", href: "/faq", label: "자주 묻는 질문" },
   ],
   customer: [
-    { id: "start", href: "/assistant", label: "표준견적서 받기" },
+    { id: "start", href: "/assistant?new=1", label: "인테리어 시작" },
     { id: "my", href: "/my", label: "내 공사" },
     { id: "chat", href: "/chat", label: "채팅" },
     { id: "guide", href: "/guide", label: "백과" },
   ],
-  // W6 B: 일정은 작업함 탭이라 머리에 따로 두지 않아요
+  // 실측 일정은 작업함과 같은 화면의 달력(/vendor/schedule)이에요
   vendor: [
     { id: "inbox", href: "/vendor", label: "작업함" },
+    { id: "sched", href: "/vendor/schedule", label: "실측 일정" },
     { id: "opendays", href: "/vendor/open-days", label: "영업일" },
     { id: "chat", href: "/chat", label: "채팅" },
     { id: "profile", href: "/vendor/profile", label: "업체 정보" },
@@ -64,7 +67,7 @@ export const ACCOUNT: Record<Role, NavItem[]> = {
 };
 
 // 승인 전 업체는 작업함 · 채팅을 잠가요(업체 정보는 열어요). 9판 V02 · 시안 WVHome
-export const VENDOR_LOCKED = ["inbox", "opendays", "chat"];
+export const VENDOR_LOCKED = ["inbox", "sched", "opendays", "chat"];
 /** 승인 전 업체의 잠금 문구. 승인됐으면 null */
 export function vendorLock(status: string | null | undefined): string | null {
   if (status === "approved") return null;
@@ -88,6 +91,8 @@ export function isCurrent(item: NavItem, path: string): boolean {
       return path === "/my" || path.startsWith("/projects/");
     case "inbox":
       return path === "/vendor" || path.startsWith("/vendor/requests") || path.startsWith("/vendor/jobs");
+    case "sched":
+      return path.startsWith("/vendor/schedule");
     case "profile":
       return path.startsWith("/vendor/profile") || path.startsWith("/vendor/prices") || path.startsWith("/vendor/reviews");
     default:

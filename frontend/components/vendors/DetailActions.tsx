@@ -20,7 +20,7 @@ export function DetailActions({ projectId, vendorId, name, grade, trade = "dobae
   /** 지금 보는 벽지 */
   grade: "basic" | "economy";
   /** 담는 공정(벽지는 도배만 보내요) */
-  trade?: "dobae" | "mokgong";
+  trade?: "dobae" | "mokgong" | "floor" | "tile";
   /** 가견적이 있고 고른 벽지를 하는 업체(state ok) */
   canPick: boolean;
   shortlisted: boolean;
@@ -60,7 +60,7 @@ export function DetailActions({ projectId, vendorId, name, grade, trade = "dobae
   // 이 화면에서 담고 뺀 만큼 남은 칸을 맞춰요
   const left = pick ? pick.left - (n - count) : MAX - n;
   const can = pickRule({ vendor_id: vendorId, shortlisted: on }, { locked: !!pick?.locked, left, live: new Set(pick?.live ? [vendorId] : []) });
-  const shut = pick?.live ? "실측 요청한 업체예요" : pick?.locked ? `${trade === "mokgong" ? "목공" : "도배"} 업체를 확정했어요` : !on && left <= 0 ? "3곳을 다 담았어요" : !on && !canPick ? "담을 수 없어요" : null;
+  const shut = pick?.live ? "실측 요청한 업체예요" : pick?.locked ? `${trade === "mokgong" ? "목공" : trade === "floor" ? "마루" : trade === "tile" ? "타일" : "도배"} 업체를 확정했어요` : !on && left <= 0 ? "3곳을 다 담았어요" : !on && !canPick ? "담을 수 없어요" : null;
   const blocked = on ? !can.remove : !(can.add && canPick);
   return (
     <>

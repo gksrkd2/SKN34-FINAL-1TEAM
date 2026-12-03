@@ -59,6 +59,8 @@ export function budgetText(fit: string | null | undefined, budgetWon: number | n
 
 /** 화면 한 장에 필요한 값(가입 전 · 내 공사 같은 모양) */
 export type StdView = {
+  /** 본표 공정: 도배, 도배를 안 고른 공사는 첫 공정(공종 7가지 조합). 비면 도배 */
+  trade?: "dobae" | "mokgong" | "floor" | "tile";
   scope: "full" | "partial";
   lines: QuoteLine[];
   supply: number;
@@ -68,8 +70,8 @@ export type StdView = {
   budget: string | null;
   /** '도배 전체 · 아파트 공급 69.4㎡ · 실크 · 빈 집' */
   condition: string;
-  /** 도배 밖 공정(#193 목공). 공정마다 계산 엔진 합계 그대로, 화면에서 더하지 않아요 */
-  parts?: { trade: "mokgong"; lines: QuoteLine[]; supply: number; vat: number; total: number }[];
+  /** 도배 밖 공정(#193 목공 · 마루 · 타일). 공정마다 계산 엔진 합계 그대로, 화면에서 더하지 않아요 */
+  parts?: { trade: "mokgong" | "floor" | "tile"; lines: QuoteLine[]; supply: number; vat: number; total: number }[];
   /** 공정이 둘 이상이면 모든 공정 합계(서버 StandardOut.supply · vat · total 그대로). 큰 금액에 써요 */
   sum?: { supply: number; vat: number; total: number };
 };

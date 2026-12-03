@@ -1,8 +1,8 @@
 // 로그인 전에 넣은 답을 이 기기에만 둬요(dev-03 A · security-02). 브라우저에서만 불러요.
 // - 키 mj_guest_v3 = { v: 3, key: UUID(가입 뒤 POST /projects의 Idempotency-Key), saved_at, info }
-// - 두는 것: 공종 · 범위 · 주거 · 지역 코드 · 면적 · 집 상태 · 벽지 · 예산 · 희망일. 이름 · 연락처 · 동 · 호 · 사진 · 금액은 두지 않아요.
+// - 두는 것: 공종(목공 할 곳 · 마루 종류 포함) · 범위 · 주거 · 지역 코드 · 면적 · 집 상태 · 벽지 · 예산 · 희망일 · 공사 이름. 사람 이름 · 연락처 · 동 · 호 · 사진 · 금액은 두지 않아요.
 // - 읽을 때 믿지 않고 모양을 검사해요. 틀리거나 30일이 지나면 지워요. 옛 키(mj_start_draft_v4)는 읽어 옮기고 지워요.
-import { EMPTY_DRAFT, MOK_ITEMS, SPACES, type InfoDraft } from "./info";
+import { EMPTY_DRAFT, FLOOR_KINDS, MOK_ITEMS, SPACES, type InfoDraft } from "./info";
 
 const KEY = "mj_guest_v3";
 const LEGACY = "mj_start_draft_v4";
@@ -28,14 +28,27 @@ type StoredInfo = {
   start_date: string | null;
   /** 목공 할 곳(#193). 이 칸이 생기기 전에 둔 답에는 없어요 */
   mokgong?: string[];
+  /** 예전에 둔 장판. 장판은 뺀 공정이라 읽을 때 버려요 */
+  jangpan?: unknown;
+  /** 마루 종류(지금은 강마루만). 이 칸이 생기기 전에 둔 답에는 없어요. 옛 값(장판 · 데코타일)은 읽을 때 버려요 */
+  floor?: string | null;
+  /** 예전에 둔 타일 할 곳. 타일은 준비 중이라 읽을 때 버려요 */
+  tile?: unknown;
   /** 목공 범위 · 부분일 때 공간(11/29). 이 칸이 생기기 전에 둔 답에는 없어요(= 전체) */
   mokgong_scope?: "full" | "partial";
   mokgong_spaces?: string[];
+  /** 도배도 해요(12/1). 이 칸이 생기기 전에 둔 답에는 없어서 벽지를 골랐는지로 봐요 */
+  dobae?: boolean;
+  /** 목공을 골랐는지(할 곳을 아직 안 골라도 공사는 고름) */
+  mok?: boolean;
+  /** 공사 이름(12/2 시안 '내 집 공사'). 비면 화면이 지어요 */
+  title?: string;
 };
 export type GuestSaved = { v: 3; key: string; saved_at: string; info: StoredInfo };
 
 const SPACE_KEYS = new Set<string>(SPACES.map((s) => s.key));
 const MOK_KEYS = new Set<string>(MOK_ITEMS.map((m) => m.key));
+const FLOOR_KEYS = new Set<string>(FLOOR_KINDS.map((f) => f.key));
 const str = (v: unknown, max: number) => typeof v === "string" && v.length <= max;
 const day = (v: unknown) => v === null || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v));
 
@@ -56,8 +69,12 @@ function valid(x: unknown): x is GuestSaved {
     (i.budget_won === null || (Number.isInteger(i.budget_won) && (i.budget_won as number) >= 0 && (i.budget_won as number) <= 10_000_000_000)) &&
     day(i.start_date) &&
     (i.mokgong === undefined || (Array.isArray(i.mokgong) && i.mokgong.length <= 4 && i.mokgong.every((m) => MOK_KEYS.has(m as string)))) &&
+    (i.floor === undefined || i.floor === null || str(i.floor, 20)) &&
     (i.mokgong_scope === undefined || i.mokgong_scope === "full" || i.mokgong_scope === "partial") &&
-    (i.mokgong_spaces === undefined || (Array.isArray(i.mokgong_spaces) && i.mokgong_spaces.length <= 8 && i.mokgong_spaces.every((s) => typeof s === "string" && SPACE_KEYS.has(s))))
+    (i.mokgong_spaces === undefined || (Array.isArray(i.mokgong_spaces) && i.mokgong_spaces.length <= 8 && i.mokgong_spaces.every((s) => typeof s === "string" && SPACE_KEYS.has(s)))) &&
+    (i.dobae === undefined || typeof i.dobae === "boolean") &&
+    (i.mok === undefined || typeof i.mok === "boolean") &&
+    (i.title === undefined || str(i.title, 20))
   );
 }
 
@@ -77,12 +94,16 @@ function toStored(d: InfoDraft): StoredInfo {
   return {
     trade: "dobae", scope: d.scope, spaces: d.spaces, faces: d.faces, housing: "apt",
     sido: d.sido, sgg: d.sgg, emd: d.emd.slice(0, 20), area_m2: d.area.trim().slice(0, 10), area_basis: d.basis,
-    occupied: d.occupied, grade: d.grade,
+    occupied: d.occupied, grade: d.grade ?? null,
     budget_won: /^\d{1,6}$/.test(b) ? Number(b) * 10000 : null,
     start_date: d.start,
     mokgong: d.mok ? d.mokgong : [],
+    floor: d.flo ? d.floor : null,
     mokgong_scope: d.mokScope ?? "full",
     mokgong_spaces: d.mokSpaces ?? [],
+    dobae: !!d.dobae,
+    mok: !!d.mok,
+    title: (d.title ?? "").slice(0, 20),
   };
 }
 
@@ -98,10 +119,15 @@ export function draftOf(s: GuestSaved): InfoDraft {
     occupied: i.occupied, grade: i.grade,
     budget: i.budget_won ? String(Math.round(i.budget_won / 10000)) : "",
     start: i.start_date,
-    mok: (i.mokgong ?? []).length > 0,
+    mok: i.mok ?? (i.mokgong ?? []).length > 0,
     mokgong: (i.mokgong ?? []) as InfoDraft["mokgong"],
+    // 고를 수 있는 값(강마루)만 이어요. 옛 값(장판 · 데코타일)은 버려서 '마루 안 함'으로 돌아가요. 타일(준비 중)은 읽지 않아요
+    flo: !!i.floor && FLOOR_KEYS.has(i.floor),
+    floor: i.floor && FLOOR_KEYS.has(i.floor) ? (i.floor as InfoDraft["floor"]) : null,
     mokScope: i.mokgong_scope ?? "full",
     mokSpaces: (i.mokgong_spaces ?? []) as InfoDraft["spaces"],
+    dobae: i.dobae ?? i.grade != null,
+    title: i.title ?? "",
   };
 }
 

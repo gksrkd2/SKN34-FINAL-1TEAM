@@ -46,6 +46,28 @@ export const PRICE_UNIT: Record<string, string> = {
   meal: "1품당",
   truck: "1대당",
 };
+/** 목공 단가표 줄 단위(#290: 표준견적서 시장 단가 품목과 같은 줄 · 같은 단위) */
+export const MOK_PRICE_UNIT: Record<string, string> = {
+  molding: "몰딩 1개당",
+  skirting: "걸레받이 1개당",
+  labor: "1품(1명 하루)당",
+  meal: "1품당",
+  material: "공사 1번당",
+  truck: "1대당",
+  door: "문 1개당",
+  door_frame: "문 1개당",
+  door_casing: "문 1개당",
+  door_handle: "문 1개당",
+  door_hinge: "문 1개당",
+  door_labor: "1품(1명 하루)당",
+  door_material: "공사 1번당",
+  door_truck: "1대당",
+  gypsum: "1장당",
+  lumber: "1단당",
+  mdf: "1장당",
+  plywood: "1장당",
+  two_by_four: "1단당",
+};
 
 /** 공사 한 건 기록 줄(V23, LogItemOut.code). 모르는 코드는 영어를 보이지 않고 '기록이 남았어요' */
 const LOG_TEXT: Record<string, string> = {

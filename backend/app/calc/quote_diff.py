@@ -40,3 +40,10 @@ def budget_fit(total: int, budget_won: int | None) -> Literal["within", "over"] 
     if total < 0 or budget_won <= 0:
         raise ValueError("금액은 0보다 커야 해요")
     return "over" if total > budget_won else "within"
+
+
+def final_change(final_total: int, confirmed_total: int) -> int:
+    """최종견적서 합계 − 확정한 실측 견적서 합계 (원, 늘면 +). 둘 다 부가세 포함"""
+    if final_total < 0 or confirmed_total < 0:
+        raise ValueError("금액은 0 이상이어야 해요")
+    return final_total - confirmed_total

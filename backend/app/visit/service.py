@@ -22,8 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.models import User
 from app.calc import deadline, slots, visit_view
 from app.calc import rating as rating_calc
+from app.calc.floor import KIND_NAME
 from app.calc.quote_diff import percent_vs
 from app.calc.schedule import JOB_MAX_DAYS, days_since, years_since
+from app.calc.tile import ITEM_NAME as TILE_NAME
 from app.calc.visit_view import grade_diff
 from app.files import service as files_service
 from app.jobs import service as jobs_service
@@ -35,7 +37,6 @@ from app.quote import service as quote_service
 from app.quote.models import QUOTE_FILES_MAX, VAT_MODES, StandardQuote, StandardQuoteLine
 from app.quote.schemas import QuoteBriefOut, QuoteDraftIn
 from app.realtime import service as realtime
-from app.refprice import market_basis
 from app.shared.clock import SEOUL, now_utc
 from app.shared.errors import AppError, app_error
 from app.shared.ids import uuid7
@@ -79,6 +80,7 @@ from app.visit.schemas import (
     InboxSummaryOut,
     MyVisitOut,
     OtherWindowOut,
+    QuoteAckOut,
     QuoteBoardOut,
     QuoteVersionBrief,
     RecentOut,
@@ -122,7 +124,12 @@ log = logging.getLogger(__name__)
 NOT_LISTED = "이 집에서 고를 수 있는 업체가 아니에요."
 # 연락처 보내기 동의 문구 버전. 문구를 바꾸면 올리고, 화면은 요청할 때 이 값을 그대로 보낸다
 CONSENT_VER = "2026-11-01"
-TRADE_LABEL = {"dobae": "도배", "mokgong": "목공"}
+TRADE_LABEL = {
+    "dobae": "도배",
+    "mokgong": "목공",
+    "floor": "마루",
+    "tile": "타일",
+}
 GRADE_LABEL = {"economy": "저가형", "basic": "기본형"}
 MOK_LABEL = {
     "molding": "천장 몰딩",
@@ -223,20 +230,8 @@ def _estimate(
 
 
 def _basis(std: StandardQuote, p: ProjectOut) -> int:
-    """비교 기준 표준견적서 금액 = 화면이 보여 주는 그 공정 표준견적서 금액.
-    화면이 시장 단가 견적을 보일 때만 시장 단가(2026-11-26 팀 결정), 아니면 기존 표준견적서(#252 리뷰:
-    도배 · 목공 한쪽이라도 부분 공사이거나 목공만 하는 공사). 목공은 고객이 고른 목공 할 곳만 넣어요"""
-    trades = {t for t in ("dobae", "mokgong") if getattr(p.trades, t) is not None}
-    h = p.home
-    dobae_scope = h.scope if h else (std.scope if std.trade == "dobae" else None)
-    mok_scope = h.mokgong_scope if h else (p.trades.mokgong.scope if p.trades.mokgong else None)
-    if not market_basis.screen_market(trades, dobae_scope, mok_scope):
-        return std.total
-    mok = list(p.trades.mokgong.items) if p.trades.mokgong else None
-    got = market_basis.basis_total(
-        std.trade, std.area_m2, std.area_basis, std.grade, std.scope, mok
-    )
-    return got if got is not None else std.total
+    """비교 기준 표준견적서 금액(quote.service.standard_basis 한 곳, #252 규칙 그대로)"""
+    return quote_service.standard_basis(std, p)
 
 
 def _vs(total: int, standard: int) -> tuple[Decimal | None, Direction | None]:
@@ -377,7 +372,7 @@ def _shortlist_count(actives: list[Shortlist], live: list[Visit]) -> ShortlistCo
 
 
 async def vendors_for(
-    s: AsyncSession, user: User, project_id: uuid.UUID, trade: str
+    s: AsyncSession, user: User, project_id: uuid.UUID, trade: str, sort: str = "estimate"
 ) -> VendorListOut:
     """업체 고르기: 가견적 낮은 순, 가견적 없음은 맨 뒤, 같으면 상호 순.
     v3 칸(local · nearby · shortlist)은 담기(3칸)와 카드 상태를 같이 준다."""
@@ -386,7 +381,7 @@ async def vendors_for(
     ids = [c.vendor_id for c in cards]
     prices = await vendor_service.confirmed_prices(s, ids, trade)
     visits = await repo.latest_by_vendor(s, p.id, trade, ids) if ids else {}
-    v3 = await _v3_cards(s, p, std, lines, trade)
+    v3 = await _v3_cards(s, p, std, lines, trade, sort)
     rows = []
     for c in cards:
         e = _estimate(trade, std, lines, prices.get(c.vendor_id))
@@ -427,12 +422,26 @@ def _card_order(c: VendorCardOut) -> tuple:
     return (c.estimate_total is None, c.estimate_total or 0, c.name)
 
 
+# 업체 정렬(12/2 A안): 같은 값이면 가견적 낮은 순 · 상호 순으로 늘 같은 순서
+SORTS = {
+    "estimate": _card_order,
+    "rating": lambda c: (c.rating is None, -(c.rating or 0), *_card_order(c)),
+    "reviews": lambda c: (-c.review_count, *_card_order(c)),
+    "reply": lambda c: (c.reply_hours is None, c.reply_hours or 0, *_card_order(c)),
+}
+
+
+def sort_cards(cards, sort: str) -> list[VendorCardOut]:
+    return sorted(cards, key=SORTS[sort])
+
+
 async def _v3_cards(
     s: AsyncSession,
     p: ProjectOut,
     std: StandardQuote,
     lines: list[StandardQuoteLine],
     trade: str,
+    sort: str = "estimate",
 ) -> dict:
     """업체 목록 v3 칸 (C10 · C12 · D06): local · nearby(local이 0곳일 때) · nearby_sgg · shortlist"""
     local, near, names = await _listed(s, p, trade)
@@ -440,6 +449,7 @@ async def _v3_cards(
     cards = await _cards(s, p, std, lines, trade, ids)
     facts = await repo.vendor_facts(s, ids)
     stars = await rating_of(s, ids)
+    waits = await repo.reply_waits_many(s, ids)
     actives = await repo.shortlists_active(s, p.id, trade)
     live = await repo.live(s, p.id, trade)
     picked = {x.vendor_id for x in actives}
@@ -457,13 +467,14 @@ async def _v3_cards(
             done_count=r.done_count,
             visit_fee=c.visit_fee,
             instant_badge=f.instant_default,
+            reply_hours=visit_view.reply_hours(waits.get(c.vendor_id, [])),
             state=x.state,
             shortlisted=c.vendor_id in picked,
         )
 
     return {
-        "local": sorted((card(c, p.sgg) for c in local), key=_card_order),
-        "nearby": sorted((card(c, sgg) for c, sgg in near), key=_card_order),
+        "local": sort_cards((card(c, p.sgg) for c in local), sort),
+        "nearby": sort_cards((card(c, sgg) for c, sgg in near), sort),
         "nearby_sgg": names,
         "shortlist": _shortlist_count(actives, live),
     }
@@ -574,7 +585,7 @@ async def vendor_photo(
 ) -> Response:
     """이 집에서 고를 수 있는 업체의 시공 사진만 내준다. 근거 파일 · 등록증 · 남의 사진은 404."""
     p = await project_service.get_for(s, user, project_id)
-    trades = [t for t in ("dobae", "mokgong") if getattr(p.trades, t) is not None]
+    trades = [t for t in ("dobae", "mokgong", "floor", "tile") if getattr(p.trades, t) is not None]
     if not any([await choosable(s, p, t, vendor_id) for t in trades]):
         raise AppError(404, "not_found", NOT_LISTED)
     f = await vendor_service.portfolio_file(s, vendor_id, file_id)
@@ -606,6 +617,11 @@ def request_text(p: ProjectOut, std: StandardQuote) -> str:
     고객 이름 · 연락처 · 동 · 호수는 넣지 않는다. 동네(법정동) 칸이 없어 구까지만 쓴다."""
     if std.trade == "dobae":
         work = f"도배 {GRADE_LABEL.get(std.grade or '', '')}".strip()
+    elif std.trade == "tile":
+        items = p.trades.tile.items if p.trades.tile else []
+        work = " ".join(["타일", " · ".join(TILE_NAME[i] for i in items)]).strip()
+    elif std.trade == "floor":
+        work = f"마루 {KIND_NAME[p.trades.floor.kind]}" if p.trades.floor else "마루"
     else:
         items = p.trades.mokgong.items if p.trades.mokgong else []
         work = " ".join(["목공", " · ".join(MOK_LABEL[i] for i in items if i in MOK_LABEL)]).strip()
@@ -747,7 +763,7 @@ async def visits_for(
 ) -> VisitListOut:
     """이 집 실측 요청 목록 · 공정마다 보낼 문구 · 남은 칸 · v3 상태판(head · board)"""
     p = await project_service.get_for(s, user, project_id)
-    trades = [t for t in ("mokgong", "dobae") if getattr(p.trades, t) is not None]
+    trades = [t for t in ("mokgong", "tile", "floor", "dobae") if getattr(p.trades, t) is not None]
     if trade is not None and trade not in trades:
         raise AppError(422, "trade", "이 집에서 고른 공정이 아니에요.")
     every = await repo.of_project(s, p.id, None)
@@ -1335,7 +1351,7 @@ async def compare(
             r.requested_at,
         )
     )
-    trades = [t for t in ("mokgong", "dobae") if getattr(p.trades, t) is not None]
+    trades = [t for t in ("mokgong", "tile", "floor", "dobae") if getattr(p.trades, t) is not None]
     return CompareOut(
         project_id=p.id,
         trade=trade,
@@ -1368,6 +1384,33 @@ async def customer_quote_file(
     ):
         raise AppError(404, "not_found", "파일을 찾을 수 없어요.")
     return await files_service.respond(got[1])
+
+
+async def ack_quote(
+    s: AsyncSession, user: User, project_id: uuid.UUID, quote_id: uuid.UUID, now: datetime
+) -> QuoteAckOut:
+    """견적서 확인 = 실측 완료(12/2 #286): 그 요청 고객만 · 보낸 버전에 한 번. 남의 집 · 없는 견적서 404,
+    안 보낸 것 · 두 번은 409. 같은 트랜잭션에 이력 행(상태 그대로 · code quote_ack)."""
+    p = await project_service.get_for(s, user, project_id)
+    q = await quote_service.get_quote(s, quote_id)
+    v = await repo.get(s, q.visit_id) if q else None
+    if q is None or v is None or v.project_id != p.id:
+        raise AppError(404, "not_found", "견적서를 찾을 수 없어요.")
+    if q.sent_at is None:
+        raise app_error("stale", "아직 보내지 않은 견적서예요.")
+    if await quote_service.newer_sent(s, q):
+        raise app_error(
+            "stale", "업체가 새 견적서를 보냈어요. 새로 고친 뒤 새 견적서를 확인해 주세요."
+        )
+    if not await quote_service.ack(s, q.id, now):
+        raise app_error("already", "이미 확인한 견적서예요.")
+    s.add(
+        VisitEvent(
+            visit_id=v.id, from_status=v.status, to_status=v.status, by_id=user.id, code="quote_ack"
+        )
+    )
+    await s.commit()
+    return QuoteAckOut(quote_id=q.id, visit_id=v.id, acked_at=now)
 
 
 async def vendor_quote_file(
@@ -1576,6 +1619,7 @@ async def trade_facts(s: AsyncSession, project_id: uuid.UUID) -> dict[str, Visit
     ]
     versions = await quote_service.sent_versions(s, [v.id for v in every])
     last = await repo.last_events(s, [v.id for v in every])
+    marks = await repo.date_events(s, [v.id for v in every if v.status in DATE_TURN])
     out: dict[str, VisitFactsOut] = {}
     for t in {v.trade for v in every}:
         mine = sorted((v for v in every if v.trade == t), key=lambda v: v.created_at)
@@ -1592,7 +1636,59 @@ async def trade_facts(s: AsyncSession, project_id: uuid.UUID) -> dict[str, Visit
             quoted_names=[v.vendor_name for v in live],
             waiting_names=[v.vendor_name for v in waiting],
             last_at=max((last[v.id] for v in mine if v.id in last), default=None),
+            **_date_turn(mine, marks),
+            **_lost(mine, last),
         )
+    return out
+
+
+def _lost(mine: list, last: dict) -> dict:
+    """업체 쪽에서 닫힌 요청 중 가장 최근 한 건(12/2 6B). 살아 있는 요청이 하나라도 있으면 없음(이미 다른 업체로 감)"""
+    if any(v.status in LIVE for v in mine):
+        return {}
+    if not mine:
+        return {}
+    # 닫힌 요청 중 가장 최근 것이 업체 쪽 일일 때만(그 뒤 고객이 취소 · 기한 지남이면 옛 업체 얘기를 하지 않아요)
+    v = max(mine, key=lambda x: last.get(x.id) or x.created_at)
+    lost = v.status in ("no_show", "declined") or (
+        v.status == "expired" and v.expired_reason == "reply"
+    )
+    if not lost:
+        return {}
+    kind = "reply" if v.status == "expired" else v.status
+    return {
+        "lost_vendor": v.vendor_name,
+        "lost_kind": kind,
+        "lost_at": last.get(v.id) or v.created_at,
+    }
+
+
+# 12/1 재재 먼저 말하기: 고객이 실측 날짜를 고를 차례(업체가 되는 날 · 다른 날 제안) · 실측이 잡힘
+DATE_TURN = ("offered", "proposed", "booked")
+
+
+def _date_turn(mine: list, marks: dict) -> dict:
+    """공정 하나의 요청들 → 가장 최근 '날짜 고를 차례' 한 건과 '잡힌 실측' 한 건 (상태가 그대로인 것만)"""
+    out: dict = {}
+    offers = [v for v in mine if v.status in ("offered", "proposed") and v.id in marks]
+    if offers:
+        v = max(offers, key=lambda x: marks[x.id].at)
+        e = marks[v.id]
+        out |= {
+            "offer_vendor": v.vendor_name,
+            "offer_from": e.day,
+            "offer_to": e.day_to or e.day,
+            "offer_at": e.at,
+        }
+    booked = [v for v in mine if v.status == "booked" and v.booked_day]
+    if booked:
+        v = max(booked, key=lambda x: marks[x.id].at if x.id in marks else x.created_at)
+        out |= {
+            "booked_vendor": v.vendor_name,
+            "booked_day": v.booked_day,
+            "booked_half": v.booked_half,
+            "booked_at": marks[v.id].at if v.id in marks else None,
+        }
     return out
 
 

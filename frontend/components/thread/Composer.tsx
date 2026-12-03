@@ -6,17 +6,20 @@ import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Menu, type MenuItem } from "@/components/ui/Menu";
-import { BODY_MAX, QUICK_REPLIES } from "./text";
+import { BODY_MAX, QUICK_REPLIES, VENDOR_QUICK } from "./text";
 import s from "./thread.module.css";
 
-export function Composer({ onSend, onPhoto, scheduleHref, quick }: {
+export function Composer({ onSend, onPhoto, scheduleHref, quick, vendor = false }: {
   onSend: (body: string) => void;
   onPhoto: (file: File) => void;
   /** + 메뉴 '실측 일정'이 가는 곳 */
   scheduleHref: string | null;
   /** 빠른 답 보이기(고객 · 실측 전 · 쓸 수 있을 때) */
   quick: boolean;
+  /** 업체 대화: 업체 빠른 답을 늘 보여요 */
+  vendor?: boolean;
 }) {
+  const replies: readonly string[] = vendor ? VENDOR_QUICK : quick ? QUICK_REPLIES : [];
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -46,16 +49,20 @@ export function Composer({ onSend, onPhoto, scheduleHref, quick }: {
   if (scheduleHref) items.push({ label: "실측 일정", href: scheduleHref });
 
   return (
-    <div className={s.composer}>
-      {quick ? (
+    <div className={vendor ? `${s.composer} ${s.vComp}` : s.composer}>
+      {replies.length ? (
         <div className={s.quick} role="group" aria-label="빠른 답">
-          {QUICK_REPLIES.map((q) => <button key={q} type="button" className={s.quickBtn} onClick={() => onSend(q)}>{q}</button>)}
+          {replies.map((q) => <button key={q} type="button" className={s.quickBtn} onClick={() => onSend(q)}>{q}</button>)}
         </div>
       ) : null}
       <div className={s.inputRow}>
-        <div className={s.plus}>
-          <Menu label="더 보내기" icon="plus" title="더 보내기" items={items} align="start" />
-        </div>
+        {vendor ? (
+          <button type="button" className={s.attach} onClick={() => file.current?.click()} aria-label="사진 보내기"><Icon name="image" size={20} /></button>
+        ) : (
+          <div className={s.plus}>
+            <Menu label="더 보내기" icon="plus" title="더 보내기" items={items} align="start" />
+          </div>
+        )}
         <input
           ref={file}
           type="file"
@@ -72,7 +79,7 @@ export function Composer({ onSend, onPhoto, scheduleHref, quick }: {
             id={id}
             rows={1}
             className={err ? `${s.input} ${s.inputBad}` : s.input}
-            placeholder="메시지"
+            placeholder={vendor ? "메시지를 입력하세요" : "메시지"}
             value={text}
             aria-invalid={err ? true : undefined}
             aria-describedby={err ? `${id}-err` : undefined}

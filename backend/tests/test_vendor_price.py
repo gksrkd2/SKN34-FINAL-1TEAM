@@ -153,7 +153,7 @@ def test_only_approved_vendor_for_its_trades(api):
         api.post("/vendor/price-files", json={"file_id": fid, "trade": "mokgong"}),
     ):
         assert r.status_code == 409 and r.json()["error"]["code"] == "trade_not_mine"
-    assert api.put(f"{PRICES}/floor", json={"lines": []}).status_code == 422
+    assert api.put(f"{PRICES}/bath", json={"lines": []}).status_code == 422
     assert api.get(PRICES, params={"trade": "mokgong"}).json()["draft"] is None
 
 

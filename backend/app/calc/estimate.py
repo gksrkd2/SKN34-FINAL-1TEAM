@@ -30,7 +30,7 @@ class PriceRow:
     unit: str
 
 
-QtyKind = Literal["floor_py", "paper_py", "man_day", "one"]
+QtyKind = Literal["floor_py", "paper_py", "man_day", "one", "item"]
 PriceMode = Literal["price", "included", "excluded"]
 
 
@@ -42,6 +42,9 @@ class PriceRowV3(PriceRow):
     qty: QtyKind = "one"  # 이 줄 수량 = QtyV3의 어느 값인지
     grade: str | None = None  # 도배지 줄: 이 벽지(economy 합지 · basic 실크)를 고른 집에만 쓴다
     in_standard: bool = True  # 표준견적서에 같은 일이 있는 줄. 아니면 비교 %에서 뺀다
+    must: bool = (
+        False  # 목공 할 곳의 대표 줄: 고객이 고른 일인데 '빼기'면 '이 일은 안 해요'(paper_ok False)
+    )
 
 
 # 단위는 refprice.vendor_baseline과 같다(테스트가 본다). 공급 평 = 내 집 평(공급 기준)
@@ -55,6 +58,33 @@ V3_ROWS: tuple[PriceRowV3, ...] = (
     PriceRowV3("truck", "운송비", "대", "1208", "one", None, False),
 )
 V3_BY_KEY: dict[str, PriceRowV3] = {r.key: r for r in V3_ROWS}
+
+# 목공 v3(mokgong_v3, #290): 표준견적서(시장 단가 견적 235건) 목공 품목과 한 줄씩 같다.
+# 수량은 그 견적의 같은 품목 수량(qty "item" = 품목 코드별 수량), 고르지 않은 할 곳의 줄은 수량이 없다
+MOK_V3_ROWS: tuple[PriceRowV3, ...] = (
+    PriceRowV3("molding", "2계단 천장 몰딩", "개", "1302", "item", must=True),
+    PriceRowV3("skirting", "30mm 걸레받이", "개", "1304", "item", must=True),
+    PriceRowV3("labor", "목공 인건비", "품", "1306", "item"),
+    PriceRowV3("meal", "식대", "개", "1307", "item"),
+    PriceRowV3("material", "부자재 · 장비대", "식", "1305", "item"),
+    PriceRowV3("truck", "운송비", "대", "1308", "item"),
+    PriceRowV3("door", "ABS 도어", "개", "312", "item", must=True),
+    PriceRowV3("door_frame", "목문틀 또는 발포문틀", "개", "313", "item"),
+    PriceRowV3("door_casing", "문틀 9mm 문선 조성", "개", "316", "item"),
+    PriceRowV3("door_handle", "목문 손잡이", "개", "314", "item"),
+    PriceRowV3("door_hinge", "방문 경첩 · 도어스토퍼", "개", "315", "item"),
+    PriceRowV3("door_labor", "실내문 인건비", "품", "319", "item"),
+    PriceRowV3("door_material", "문 부자재 · 장비대", "식", "317", "item"),
+    PriceRowV3("door_truck", "문 운송비", "대", "320", "item"),
+    PriceRowV3("gypsum", "석고보드 9.5T", "장", "1317", "item", must=True),
+    PriceRowV3("lumber", "각재", "단", "1327", "item"),
+    PriceRowV3("mdf", "MDF 9mm", "장", "1322", "item"),
+    PriceRowV3("plywood", "합판 9mm", "장", "1324", "item"),
+    PriceRowV3("two_by_four", "투바이포", "단", "1328", "item"),
+)
+MOK_V3_BY_KEY: dict[str, PriceRowV3] = {r.key: r for r in MOK_V3_ROWS}
+# 공정 → v3 단가 줄 (rows_ver 이름은 vendor.models.ROWS_VERS)
+V3_ROWS_OF: dict[str, tuple[PriceRowV3, ...]] = {"dobae": V3_ROWS, "mokgong": MOK_V3_ROWS}
 
 # 공정별로 업체 단가를 받는 표준 행. 키는 계산 엔진 줄 키와 같고, 도배지만 등급마다 따로 받는다
 PRICE_ROWS: dict[str, tuple[PriceRow, ...]] = {
@@ -75,6 +105,22 @@ PRICE_ROWS: dict[str, tuple[PriceRow, ...]] = {
         PriceRow("molding_mat", "몰딩 자재", "m"),
         PriceRow("base", "걸레받이 설치 (MDF)", "m"),
         PriceRow("base_mat", "걸레받이 자재", "m"),
+    ),
+    "floor": (
+        PriceRow("maru", "강마루 (자재 · 시공)", "평"),
+        PriceRow("labor", "인건비", "품"),
+        PriceRow("meal", "식대", "품"),
+        PriceRow("ship", "운송비", "대"),
+        PriceRow("deco", "데코타일 깔기", "㎡"),
+        PriceRow("deco_mat", "데코타일 자재", "㎡"),
+    ),
+    "tile": (
+        PriceRow("entry", "현관 바닥 타일 붙이기", "㎡"),
+        PriceRow("entry_mat", "현관 바닥 타일 자재", "㎡"),
+        PriceRow("kitchen_wall", "주방 벽 타일 붙이기", "㎡"),
+        PriceRow("kitchen_wall_mat", "주방 벽 타일 자재", "㎡"),
+        PriceRow("balcony", "베란다 바닥 타일 붙이기", "㎡"),
+        PriceRow("balcony_mat", "베란다 바닥 타일 자재", "㎡"),
     ),
     "dobae_v3": V3_ROWS,
 }
@@ -211,23 +257,30 @@ class EstimateV3Line:
 
 @dataclass(frozen=True)
 class EstimateV3:
-    grade: str
+    grade: str | None  # 도배 벽지(목공은 없음)
     lines: tuple[EstimateV3Line, ...]
     supply: int
     vat: int
     total: int  # 고객이 낼 금액 (부가세 포함, 간이 · 면세는 공급가 그대로)
     compare_total: int  # 표준견적서에 있는 줄만 더한 금액(같은 부가세 방식). 비교 %에 쓴다
     vs_standard_pct: Decimal | None  # 표준견적서 대비 % (표준이 없으면 비움)
-    paper_ok: bool  # 고객이 고른 벽지 줄이 '빼기'가 아님 (빼기면 '이 벽지는 안 해요')
+    paper_ok: bool  # 고른 벽지 줄 · 고른 목공 일의 대표 줄이 '빼기'가 아님 (빼기면 '이 벽지 · 일은 안 해요')
+    included_ok: bool = True  # '다른 줄에 포함' 줄의 대상이 이 집 가견적에서 값을 받는 줄임 (아니면 가견적을 못 만든다)
 
 
-def qty_of(row: PriceRowV3, q: QtyV3) -> Decimal:
+QtyOf = QtyV3 | Mapping[str, Decimal]  # 도배: 공급 평 · 벽지 평 · 품, 목공: 품목 코드별 수량
+
+
+def qty_of(row: PriceRowV3, q: QtyOf) -> Decimal:
+    if row.qty == "item":
+        return q.get(row.code, Decimal(0)) if isinstance(q, Mapping) else Decimal(0)
+    assert isinstance(q, QtyV3)
     return {"floor_py": q.floor_py, "paper_py": q.paper_py, "man_day": q.man_day}.get(
         row.qty, Decimal(1)
     )
 
 
-def row_amount(row: PriceRowV3, vp: PriceV3 | None, q: QtyV3) -> tuple[Decimal, int]:
+def row_amount(row: PriceRowV3, vp: PriceV3 | None, q: QtyOf) -> tuple[Decimal, int]:
     """한 줄의 (수량, 금액). 단가 줄만 단가 × 수량, 포함 · 빼기 · 아직 안 넣은 줄은 0원.
     업체 단가표 '공급 69.4㎡ 집이면' 열(D02)도 이 값이다."""
     n = qty_of(row, q)
@@ -236,19 +289,24 @@ def row_amount(row: PriceRowV3, vp: PriceV3 | None, q: QtyV3) -> tuple[Decimal, 
 
 def estimate_v3(
     prices: Mapping[str, PriceV3],
-    qty: QtyV3,
+    qty: QtyOf,
     *,
-    grade: str,
+    grade: str | None,
     exempt: bool = False,
     standard_total: int | None = None,
     whole: bool = False,
+    rows: Sequence[PriceRowV3] = V3_ROWS,
 ) -> EstimateV3:
     """업체 v3 단가 × 계산 엔진 수량. 도배지는 고른 벽지 줄만, 단가가 없는 줄은 '빼기'로 본다.
     exempt면(간이 · 면세, L02) 부가세 0. 비교 %는 표준견적서에 없는 줄을 빼고 센다.
-    whole이면(기준이 시장 단가 견적, 2026-11-26) 그 견적도 퍼티 · 식대 · 운송비를 넣고 세서 가견적 전체로 견줘요."""
+    whole이면(기준이 시장 단가 견적, 2026-11-26) 그 견적도 퍼티 · 식대 · 운송비를 넣고 세서 가견적 전체로 견줘요.
+    목공(rows=MOK_V3_ROWS)은 qty가 품목 코드별 수량이고, 수량이 없는 줄(고르지 않은 할 곳)은 뺀다.
+    '다른 줄에 포함' 줄의 대상이 이 집에서 값을 받지 않으면(고르지 않은 벽지 · 일) included_ok False."""
     out: list[EstimateV3Line] = []
-    for row in V3_ROWS:
+    for row in rows:
         if row.grade is not None and row.grade != grade:
+            continue
+        if row.qty == "item" and row.code not in qty:
             continue
         vp = prices.get(row.key) or PriceV3("excluded")
         n, amount = row_amount(row, vp, qty)
@@ -258,7 +316,10 @@ def estimate_v3(
     same = sum(x.amount for x in out if x.row.in_standard)
     compare = money.total if whole else same if exempt else with_vat(same).total
     pct = percent_vs(compare, standard_total) if standard_total else None
-    paper_ok = all(x.mode != "excluded" for x in out if x.row.grade is not None)
+    paper_ok = all(x.mode != "excluded" for x in out if x.row.grade is not None or x.row.must)
+    # 포함 대상이 고르지 않은 벽지 · 목공 일이라 이 집 줄에 없거나 수량이 0이면 그 값이 어디에도 안 들어가요
+    priced = {x.row.key for x in out if x.mode == "price" and x.qty > 0}
+    included_ok = all(x.included_in in priced for x in out if x.mode == "included" and x.qty > 0)
     return EstimateV3(
-        grade, tuple(out), money.supply, money.vat, money.total, compare, pct, paper_ok
+        grade, tuple(out), money.supply, money.vat, money.total, compare, pct, paper_ok, included_ok
     )

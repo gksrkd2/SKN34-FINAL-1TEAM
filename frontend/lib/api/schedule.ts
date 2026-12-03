@@ -16,7 +16,7 @@ export async function getPlan(projectId: string, kind?: "expected" | "final") {
 
 export type ApiDeal = Schemas["DealOut"];
 /** 이 집 공정의 업체 확정(다시 고른 것은 빠짐). 남의 공사면 null */
-export async function listDeals(projectId: string, trade?: "dobae" | "mokgong") {
+export async function listDeals(projectId: string, trade?: "dobae" | "mokgong" | "floor" | "tile") {
   return isUuid(projectId) ? serverGet<ApiDeal[]>(`/projects/${seg(projectId)}/deals${trade ? `?trade=${trade}` : ""}`) : null;
 }
 
@@ -53,7 +53,7 @@ export async function getProjectLog(projectId: string): Promise<ApiLogItem[] | n
 export type ApiCompare = Schemas["CompareDealOut"];
 /** 고객: 실측 견적서 비교(C33 · D18 · C34). 합계 · 차이 · 유효기간 지남은 계산 엔진 값. 남의 공사면 null.
  *  (lib/api/quote.ts의 getQuoteCompare와 같은 API예요. B2b 화면은 예시 데이터를 읽으려고 이 함수를 써요) */
-export async function getCompare(projectId: string, trade: "dobae" | "mokgong" = "dobae"): Promise<ApiCompare | null> {
+export async function getCompare(projectId: string, trade: "dobae" | "mokgong" | "floor" | "tile" = "dobae"): Promise<ApiCompare | null> {
   if (!isUuid(projectId)) return null;
   if (MOCK_V3B) return mockCompare(await mockStep(), projectId);
   return serverGet<ApiCompare>(`/projects/${seg(projectId)}/quotes?trade=${trade}`);
@@ -71,4 +71,11 @@ export type ApiDocs = Schemas["DocsOut"];
 /** 고객: 서류 모음(표준견적서 · 공정표 버전 · 실측 견적서 · 추가 금액). 남의 공사면 null */
 export async function getDocs(projectId: string) {
   return isUuid(projectId) ? serverGet<ApiDocs>(`/projects/${seg(projectId)}/docs`) : null;
+}
+
+export type ApiFinalQuotes = Schemas["FinalQuotesOut"];
+/** 고객: 공정별 확정 금액 · 최신 최종견적서 · 변경 · 합계(믿집 계산). 남의 공사 · 예시 데이터면 null */
+export async function getFinalQuotes(projectId: string): Promise<ApiFinalQuotes | null> {
+  if (!isUuid(projectId) || MOCK_V3B) return null;
+  return serverGet<ApiFinalQuotes>(`/projects/${seg(projectId)}/final-quotes`);
 }

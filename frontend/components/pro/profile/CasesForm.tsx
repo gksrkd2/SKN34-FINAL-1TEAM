@@ -134,7 +134,7 @@ export function CasesForm({ profile, tabs }: { profile: ProfileV3; tabs: ReactNo
         ) : null}
       </Main>
       <BottomBar>
-        <Button size="lg" block onClick={save} busy={busy || uploading}>{busy ? "저장하는 중" : "저장"}</Button>
+        <Button size="lg" block onClick={save} busy={busy || uploading}>{busy ? "저장하는 중" : "시공 사례 저장"}</Button>
       </BottomBar>
       <ConfirmDialog open={!!drop} onClose={() => setDrop(null)} title="이 사진을 뺄까요?" confirmLabel="빼기" danger busy={busy} onConfirm={() => drop && remove(drop)}>
         <p>고객 화면의 시공 사례에서도 빠져요. 다시 보이려면 사진을 새로 올려요.</p>

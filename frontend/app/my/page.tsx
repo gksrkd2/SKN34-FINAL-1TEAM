@@ -21,7 +21,7 @@ export const metadata = { title: "내 공사" };
 export default async function MyPage() {
   await requireRole("customer", "/my");
   const [mine, notes] = await Promise.all([listMyProjectsV3(), listNotifications().catch(() => null)]);
-  const names = new Map(mine.map((p) => [p.id, projectName(p.emd, p.region, p.trades)]));
+  const names = new Map(mine.map((p) => [p.id, projectName(p.emd, p.region, p.trades, p.title)]));
   const feed: FeedItem[] = (notes?.items ?? []).slice(0, 5).map((n) => ({
     id: n.id, body: n.body, link: n.link, at: n.created_at, read: n.read,
     sub: n.project_id ? names.get(n.project_id) : undefined,
@@ -30,7 +30,7 @@ export default async function MyPage() {
     mine.map(async (p) => {
       // 공정 없이 불러 이 공사 모든 공정의 업체 상태를 받아요(#234 리뷰: 도배 + 목공 공사에서 한 공정 업체가 빠짐)
       const board = p.vendors.length ? await getVisitBoard(p.id).catch(() => null) : null;
-      return { p, name: names.get(p.id) ?? projectName(p.emd, p.region, p.trades), rows: board?.board ?? null };
+      return { p, name: names.get(p.id) ?? projectName(p.emd, p.region, p.trades, p.title), rows: board?.board ?? null };
     }),
   );
 
@@ -48,7 +48,7 @@ export default async function MyPage() {
             {cards.length ? (
               <ProjectCards items={cards} />
             ) : (
-              <EmptyState icon="home" title="아직 만든 공사가 없어요" action={<Button href="/start">표준견적서 받기</Button>}>
+              <EmptyState icon="home" title="아직 만든 공사가 없어요" action={<Button href="/start">인테리어 받기</Button>}>
                 집 정보와 공정을 넣으면 표준견적서와 예상 공정표를 받아요
               </EmptyState>
             )}

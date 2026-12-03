@@ -7,7 +7,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Icon } from "./Icon";
 import s from "./HelpTip.module.css";
 
-export function HelpTip({ label = "도움말", only, children }: { label?: string; only?: "web" | "phone"; children: ReactNode }) {
+/** push: 펼친 칸이 아래 칸을 덮지 않고 밀어내며 펼쳐져요(12/1 시안: 인테리어 받기 칸 이름 옆 '!') */
+export function HelpTip({ label = "도움말", only, push = false, children }: { label?: string; only?: "web" | "phone"; push?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const box = useRef<HTMLSpanElement>(null);
@@ -24,13 +25,13 @@ export function HelpTip({ label = "도움말", only, children }: { label?: strin
 
   useLayoutEffect(() => {
     const el = pop.current;
-    if (!open || !el) return;
+    if (!open || !el || push) return;
     el.style.transform = "";
     const r = el.getBoundingClientRect();
     const vw = document.documentElement.clientWidth;
     const dx = r.right > vw - 12 ? vw - 12 - r.right : r.left < 12 ? 12 - r.left : 0;
     if (dx) el.style.transform = `translateX(${Math.round(dx)}px)`;
-  }, [open]);
+  }, [open, push]);
 
   // 마우스가 있는 기기: 올리면 열고 떠나면 잠깐 뒤 닫아요(펼친 칸으로 옮겨 '자세히'를 누를 틈). 누르면 열린 채로 둬요
   const leaveAt = useRef<number | undefined>(undefined);
@@ -39,7 +40,7 @@ export function HelpTip({ label = "도움말", only, children }: { label?: strin
   const leave = () => { if (!canHover()) return; leaveAt.current = window.setTimeout(() => setOpen(false), 200); };
   useEffect(() => () => window.clearTimeout(leaveAt.current), []);
 
-  const cls = [s.box, only === "web" ? s.web : only === "phone" ? s.phone : null].filter(Boolean).join(" ");
+  const cls = [s.box, push ? s.push : null, only === "web" ? s.web : only === "phone" ? s.phone : null].filter(Boolean).join(" ");
   return (
     <span ref={box} className={cls} onMouseEnter={enter} onMouseLeave={leave}>
       <button type="button" className={s.btn} aria-label={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => (canHover() ? true : !v))}>

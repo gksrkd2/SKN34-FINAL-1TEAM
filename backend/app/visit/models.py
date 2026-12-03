@@ -121,7 +121,7 @@ class Shortlist(Base):
             unique=True,
             postgresql_where=text("status = 'active'"),
         ),
-        CheckConstraint("trade in ('dobae', 'mokgong')", name="trade"),
+        CheckConstraint("trade in ('dobae', 'mokgong', 'floor', 'tile')", name="trade"),
         CheckConstraint("slot between 1 and 3", name="slot"),
         CheckConstraint("status in ('active', 'removed')", name="status"),
         CheckConstraint(
@@ -177,7 +177,7 @@ class Visit(Base):
             postgresql_where=text(_LIVE_SQL),  # nosemgrep: avoid-sqlalchemy-text
         ),
         UniqueConstraint("project_id", "trade", "vendor_id", "attempt", name="uq_visits_attempt"),
-        CheckConstraint("trade in ('dobae', 'mokgong')", name="trade"),
+        CheckConstraint("trade in ('dobae', 'mokgong', 'floor', 'tile')", name="trade"),
         CheckConstraint("slot between 1 and 3", name="slot"),
         CheckConstraint(f"status in {_STATUS_SQL}", name="status"),
         CheckConstraint("share_contact = (consent_at is not null)", name="share_contact"),

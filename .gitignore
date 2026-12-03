@@ -60,3 +60,9 @@ evaluation/rag/.cache/
 evaluation/answer/.cache/
 evaluation/trade/.cache/
 evaluation/v3/.cache/
+
+# 목공 상담의 비공개 원문·출처 메타데이터·임베딩은 별도 공급
+/backend/app/agent/v3/specialists/mokgong/engine/data/
+/backend/app/agent/v3/specialists/mokgong/source_policy.json
+/backend/app/agent/v3/specialists/mokgong/citation_manifest.json
+/evaluation/v3/trades/mokgong/

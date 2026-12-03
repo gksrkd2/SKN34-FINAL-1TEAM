@@ -25,7 +25,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 from app.shared.ids import uuid7
 
-TRADES = ("dobae", "mokgong")
+TRADES = ("dobae", "mokgong", "floor", "tile")
 # 자주 묻는 5가지: 진행 순서 · 견적 계산 방식 · 추가금이 생기는 경우 · 공사 기간 · A/S · 환불
 FAQ_KEYS = ("process", "pricing", "extra_cost", "duration", "as_refund")
 LINKS_MAX = 5  # 시공 사례 링크
@@ -40,9 +40,14 @@ TAX_KINDS = ("general", "simplified", "exempt")  # 일반 · 간이(L02: 부가�
 SUSPEND_SCOPES = ("new", "all")  # 새 요청만 막기 · 진행 중인 것도 닫기 (D26)
 VISIT_CAPACITY_MAX = 3  # 반나절 한 칸에 받는 실측 수 1~3, 기본 2 (L03)
 VISIT_CAPACITY_DEFAULT = 2
-# 단가 묶음 줄 판: 옛 도배(㎡ 시공) · v3 도배(1201~1208, 평 · 품 · 대) · 목공
-ROWS_VERS = ("dobae_v2", "dobae_v3", "mokgong_v1")
-ROWS_VER_OF = {"dobae": "dobae_v2", "mokgong": "mokgong_v1"}  # v2 흐름이 새 묶음을 만들 때
+# 단가 묶음 줄 판: 옛 도배(㎡ 시공) · v3 도배(1201~1208, 평 · 품 · 대) · 목공 · v3 목공(시장 단가 품목, #290)
+ROWS_VERS = ("dobae_v2", "dobae_v3", "mokgong_v1", "floor_v1", "tile_v1", "mokgong_v3")
+ROWS_VER_OF = {
+    "dobae": "dobae_v2",
+    "mokgong": "mokgong_v1",
+    "floor": "floor_v1",
+    "tile": "tile_v1",
+}  # v2 흐름이 새 묶음을 만들 때
 PRICE_MODES = ("price", "included", "excluded")  # 단가 × 수량 · 다른 줄에 포함(0원) · 빼기
 REVIEW_LINKS_MAX = 3  # 외부 리뷰 링크
 LINK_STATUSES = ("checking", "shown", "hidden")
@@ -171,7 +176,9 @@ class VendorTrade(Base):
     """업체가 하는 공정"""
 
     __tablename__ = "vendor_trades"
-    __table_args__ = (CheckConstraint("trade in ('dobae', 'mokgong')", name="trade"),)
+    __table_args__ = (
+        CheckConstraint("trade in ('dobae', 'mokgong', 'floor', 'tile')", name="trade"),
+    )
 
     vendor_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("vendors.user_id", ondelete="CASCADE"), primary_key=True
@@ -257,7 +264,9 @@ class VendorPriceFile(Base):
     """가견적 근거 파일 (예전 가견적서 · 견적서 · 단가표, files.kind = price_doc)"""
 
     __tablename__ = "vendor_price_files"
-    __table_args__ = (CheckConstraint("trade in ('dobae', 'mokgong')", name="trade"),)
+    __table_args__ = (
+        CheckConstraint("trade in ('dobae', 'mokgong', 'floor', 'tile')", name="trade"),
+    )
 
     file_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("files.id", ondelete="CASCADE"), primary_key=True
@@ -292,12 +301,20 @@ class VendorPriceSet(Base):
             unique=True,
             postgresql_where=text("status = 'confirmed'"),
         ),
-        CheckConstraint("trade in ('dobae', 'mokgong')", name="trade"),
+        CheckConstraint("trade in ('dobae', 'mokgong', 'floor', 'tile')", name="trade"),
         CheckConstraint("version >= 1", name="version"),
         CheckConstraint("status in ('draft', 'confirmed', 'retired')", name="status"),
         CheckConstraint("(status = 'draft') = (confirmed_at is null)", name="confirmed_at"),
-        CheckConstraint("rows_ver in ('dobae_v2', 'dobae_v3', 'mokgong_v1')", name="rows_ver"),
-        CheckConstraint("(trade = 'mokgong') = (rows_ver = 'mokgong_v1')", name="rows_ver_trade"),
+        CheckConstraint(
+            "rows_ver in ('dobae_v2', 'dobae_v3', 'mokgong_v1', 'floor_v1', 'tile_v1', 'mokgong_v3')",
+            name="rows_ver",
+        ),
+        CheckConstraint(
+            "(trade = 'mokgong') = (rows_ver in ('mokgong_v1', 'mokgong_v3'))",
+            name="rows_ver_trade",
+        ),
+        CheckConstraint("(trade = 'floor') = (rows_ver = 'floor_v1')", name="rows_ver_floor"),
+        CheckConstraint("(trade = 'tile') = (rows_ver = 'tile_v1')", name="rows_ver_tile"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid7)

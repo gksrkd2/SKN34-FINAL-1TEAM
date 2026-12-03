@@ -159,7 +159,12 @@ def link(kind: str, **ids: object) -> str:
     return KINDS[kind].link.format(**ids)
 
 
-TRADE_NAME = {"dobae": "도배", "mokgong": "목공"}
+TRADE_NAME = {
+    "dobae": "도배",
+    "mokgong": "목공",
+    "floor": "마루",
+    "tile": "타일",
+}
 
 
 def work_name(sgg: str | None, emd: str | None, trade: str) -> str:

@@ -9,7 +9,7 @@
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol
 
@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import service as auth_service
 from app.auth.models import User
-from app.calc import dobae, estimate, mokgong
+from app.calc import dobae, estimate, floor, mokgong, tile
 from app.calc.schedule import days_since
 from app.calc.space_share import SPACE_SHARE_2026_11
 from app.calc.standard_quote import house_area
@@ -29,7 +29,8 @@ from app.files import service as files_service
 from app.files.models import File
 from app.notify import service as notify_service
 from app.refprice import market_basis
-from app.refprice.book import DOBAE_2026H2, MOKGONG_2026H2
+from app.refprice.book import DOBAE_2026H2, FLOOR_2026H2, MOKGONG_2026H2, TILE_2026H2
+from app.refprice.holidays import HOLIDAYS
 from app.refprice.house import HOUSE_2026H2
 from app.refprice.vendor_baseline import price_warning, vendor_base
 from app.refprice.wallpaper_market import paper_market
@@ -68,6 +69,7 @@ from app.vendor.schemas import (
     OpenDaysIn,
     OpenDaysOut,
     OpenFieldOut,
+    OpenHolidayOut,
     PortfolioIn,
     PortfolioMeta,
     PortfolioOut,
@@ -706,6 +708,11 @@ TRADE_NOT_MINE = "맡는 공정의 견적서만 올릴 수 있어요. 공정을 
 ROW_NAME = {r.key: r.name for rows in estimate.PRICE_ROWS.values() for r in rows}
 NO_VAT = ("exempt", "simplified")  # 부가세를 따로 붙이지 않는 업체 (면세 · 간이, L02)
 V3 = "dobae_v3"
+MOK_V3 = "mokgong_v3"  # 목공 v3: 시장 단가 견적 품목 줄(#290)
+V3_OF = {"dobae": V3, "mokgong": MOK_V3}  # v3 단가표가 있는 공정 → 묶음 줄 판
+V3_VERS = frozenset(V3_OF.values())
+# 목공 v3 단가표 예시: 같은 집에서 몰딩 · 걸레받이 · 방문 교체
+EXAMPLE_MOK_ITEMS = ["molding", "base", "door"]
 V3_PAPER_UNIT = "벽지 평"  # v3 표준견적서 도배지 줄 단위 (v2 단가는 ㎡당이라 가견적 때 바꿔 센다)
 # v3 단가표 '공급 69.4㎡ 집이면' 예시 집 (9판 C07 · D02): 실크 · 천장 포함 · 빈 집 · 전체
 EXAMPLE_V3 = dobae.HomeV3(Decimal("69.4"), "supply", "basic", False)
@@ -803,10 +810,19 @@ def estimate_out(
 
 
 def _example_lines(trade: str) -> list:
-    """고객에게 보이는 모습 예: 32평 아파트 · 빈 집 · 도배 기본형(천장 포함) · 목공 몰딩 · 걸레받이"""
+    """고객에게 보이는 모습 예: 32평 아파트 · 빈 집 · 도배 기본형(천장 포함) · 목공 몰딩 · 걸레받이 ·
+    마루 강마루 · 타일 세 곳"""
     if trade == "dobae":
         inp = dobae.DobaeInput(EXAMPLE_M2, "supply", "basic", True, False)
         return dobae.quote(inp, DOBAE_2026H2).lines
+    if trade == "floor":
+        return floor.quote(
+            floor.FloorInput(EXAMPLE_M2, "supply", "maru", False), FLOOR_2026H2
+        ).lines
+    if trade == "tile":
+        return tile.quote(
+            tile.TileInput(EXAMPLE_M2, "supply", tile.ITEMS, False), TILE_2026H2
+        ).lines
     inp = mokgong.MokgongInput(EXAMPLE_M2, "supply", ("molding", "base"), False)
     return mokgong.quote(inp, MOKGONG_2026H2).lines
 
@@ -835,10 +851,10 @@ def _warn(code: str, unit_price: int | None) -> str | None:
 
 
 def _estimate_v3_out(
-    e: estimate.EstimateV3, ps: VendorPriceSet | None, tax_kind: str
+    e: estimate.EstimateV3, ps: VendorPriceSet | None, tax_kind: str, trade: str = "dobae"
 ) -> EstimateV3Out:
     return EstimateV3Out(
-        rows_ver=V3,
+        rows_ver=V3_OF[trade],
         set_id=ps.id if ps else None,
         version=ps.version if ps else None,
         grade=e.grade,
@@ -868,8 +884,9 @@ def _estimate_v3_out(
 
 def _basis_v3(h: dobae.HomeV3, std: dobae.StandardV3) -> tuple[int, bool]:
     """가견적 '표준견적서보다 몇 %'의 기준과 시장 단가인지: 시장 단가 견적(2026-11-26 팀 결정).
-    부분 공사는 시장 단가로 셀 수 없어 기존 표준견적서(같은 줄끼리 비교)"""
-    got = market_basis.basis_total("dobae", h.area_m2, h.area_basis, h.grade, h.scope)
+    부분 공사도 고른 공간 몫 · 면으로 센 시장 단가예요(2026-11-30)"""
+    part = market_basis.partial_input(h.scope, h.spaces, h.faces)
+    got = market_basis.basis_total("dobae", h.area_m2, h.area_basis, h.grade, h.scope, part=part)
     return (got, True) if got is not None else (std.quote.total, False)
 
 
@@ -880,15 +897,44 @@ def _std_v3(h: dobae.HomeV3) -> dobae.StandardV3:
     )
 
 
-def _v3_out(v: Vendor, ps: VendorPriceSet | None, lines: list) -> PricesV3Out:
-    """업체 단가표 v3 (D02): 줄 1201~1208 + '공급 69.4㎡ 집이면' 예시 + 10배 경고"""
+def _mok_in(p: "ProjectOut") -> tuple[Decimal, str, list[str] | None, dict, str | None]:
+    """공사 → 목공 시장 단가 견적 입력: (면적, 기준, 고른 할 곳, 부분 공사 몫, 목공 범위)"""
+    area, basis = house_area(p.size.band, p.size.m2, p.size.basis, HOUSE_2026H2)
+    h = p.home
+    part = market_basis.partial_input(None, (), (), h.mokgong_scope, h.mokgong_spaces) if h else {}
+    items = list(p.trades.mokgong.items) if p.trades.mokgong else None
+    return area, basis, items, part, h.mokgong_scope if h else None
+
+
+def _mok_qty_v3(p: "ProjectOut") -> dict[str, Decimal]:
+    """공사 → 목공 v3 수량(표준견적서 시장 단가 견적과 같은 계산 · 고른 할 곳 · 부분 공사 몫)"""
+    area, basis, items, part, _ = _mok_in(p)
+    return market_basis.mok_quantities(area, basis, items, part)
+
+
+def _example_v3(trade: str):
+    """v3 단가표 예시 집(공급 69.4㎡): (수량, 표준견적서 기준, 시장 단가인지). 목공은 몰딩 · 걸레받이 · 문"""
+    if trade == "mokgong":
+        h = EXAMPLE_V3
+        qty = market_basis.mok_quantities(h.area_m2, h.area_basis, EXAMPLE_MOK_ITEMS)
+        basis = market_basis.basis_total(
+            "mokgong", h.area_m2, h.area_basis, None, "full", EXAMPLE_MOK_ITEMS
+        )
+        return qty, basis, True
     ex = _std_v3(EXAMPLE_V3)
+    basis, market = _basis_v3(EXAMPLE_V3, ex)
+    return ex.qty, basis, market
+
+
+def _v3_out(v: Vendor, ps: VendorPriceSet | None, lines: list, trade: str = "dobae") -> PricesV3Out:
+    """업체 단가표 v3 (D02): 도배 줄 1201~1208 · 목공 시장 단가 품목 줄 + '공급 69.4㎡ 집이면' 예시 + 10배 경고"""
+    ex_qty, ex_basis, ex_market = _example_v3(trade)
     stored = {ln.key: ln for ln in lines}
     prices = _prices_v3(lines)
     rows = []
-    for r in estimate.V3_ROWS:
+    for r in estimate.V3_ROWS_OF[trade]:
         ln = stored.get(r.key)
-        qty, amount = estimate.row_amount(r, prices.get(r.key), ex.qty)
+        qty, amount = estimate.row_amount(r, prices.get(r.key), ex_qty)
         base = vendor_base(r.code)
         rows.append(
             PriceRowV3Out(
@@ -908,18 +954,18 @@ def _v3_out(v: Vendor, ps: VendorPriceSet | None, lines: list) -> PricesV3Out:
         )
     example = None
     if ps is not None:
-        basis, market = _basis_v3(EXAMPLE_V3, ex)
         e = estimate.estimate_v3(
             prices,
-            ex.qty,
-            grade=EXAMPLE_V3.grade,
+            ex_qty,
+            grade=EXAMPLE_V3.grade if trade == "dobae" else None,
             exempt=v.tax_kind in NO_VAT,
-            standard_total=basis,
-            whole=market,
+            standard_total=ex_basis,
+            whole=ex_market,
+            rows=estimate.V3_ROWS_OF[trade],
         )
-        example = _estimate_v3_out(e, ps, v.tax_kind)
+        example = _estimate_v3_out(e, ps, v.tax_kind, trade)
     return PricesV3Out(
-        rows_ver=V3,
+        rows_ver=V3_OF[trade],
         version=ps.version if ps else 0,
         confirmed_at=ps.confirmed_at if ps else None,
         needs_setup=ps is None,
@@ -949,8 +995,9 @@ async def prices_for(s: AsyncSession, vendor: User, trade: str) -> PricesOut:
     v3 단가표(dobae_v3)는 v3 칸에만, 옛 칸(draft · confirmed)에는 옛 묶음만 보인다."""
     every = await repo.price_sets(s, [vendor.id], trade, ("draft", "confirmed"))
     lines = await repo.price_lines(s, [x.id for x in every])
-    sets = [x for x in every if x.rows_ver != V3]
-    v3_set = next((x for x in every if x.rows_ver == V3 and x.status == "confirmed"), None)
+    sets = [x for x in every if x.rows_ver not in V3_VERS]
+    v3_ver = V3_OF.get(trade)
+    v3_set = next((x for x in every if x.rows_ver == v3_ver and x.status == "confirmed"), None)
     files = await repo.price_files(s, [vendor.id], trade)
     names = {f.id: f.filename for _, f in files}
     v = await s.get(Vendor, vendor.id, populate_existing=True)
@@ -993,7 +1040,9 @@ async def prices_for(s: AsyncSession, vendor: User, trade: str) -> PricesOut:
         files=[_file_out(pf, f) for pf, f in files],
         draft=out(by.get("draft")),
         confirmed=out(by.get("confirmed")),
-        v3=_v3_out(v, v3_set, lines[v3_set.id] if v3_set else []) if trade == "dobae" else None,
+        v3=_v3_out(v, v3_set, lines[v3_set.id] if v3_set else [], trade)
+        if trade in V3_OF
+        else None,
     )
 
 
@@ -1088,17 +1137,15 @@ async def confirm_prices(s: AsyncSession, vendor: User, trade: str) -> PricesOut
     return await prices_for(s, vendor, trade)
 
 
-def _v3_line_errors(data: ConfirmPricesIn) -> list[dict]:
+def _v3_line_errors(data: ConfirmPricesIn, trade: str = "dobae") -> list[dict]:
     """빈 칸(줄 빠짐) · 모르는 줄 · 포함 대상이 단가 줄이 아님. 칸 이름은 ["lines", 줄 키]."""
+    rows = estimate.V3_ROWS_OF[trade]
+    known = {r.key for r in rows}
     given = {ln.key: ln for ln in data.lines}
-    fields = [
-        {"loc": ["lines", k], "msg": "모르는 줄이에요."}
-        for k in given
-        if k not in estimate.V3_BY_KEY
-    ]
+    fields = [{"loc": ["lines", k], "msg": "모르는 줄이에요."} for k in given if k not in known]
     fields += [
         {"loc": ["lines", r.key], "msg": "받는 법과 단가를 넣어 주세요."}
-        for r in estimate.V3_ROWS
+        for r in rows
         if r.key not in given
     ]
     fields += [
@@ -1118,15 +1165,15 @@ async def confirm_prices_v3(
     """v3 '확인하고 저장' 한 번(D02): 줄 1201~1208을 모두 받아 새 확인 묶음(dobae_v3)을 만들고, 지금 확인 묶음
     (옛 v2 포함)은 retired로 둔다. 본 판(base_version)이 지금 v3 확인 묶음 판(없으면 0)이 아니면 409 stale
     (동시 두 번이면 늦은 쪽). 빈 칸 · 모르는 줄 422(fields). 10배 경고는 저장되고 응답 warn에 보인다."""
-    if trade != "dobae":
-        msg = "1201~1208 단가표는 도배만 있어요."
+    if trade not in V3_OF:
+        msg = "이 단가표는 도배 · 목공만 있어요."
         raise app_error("invalid", msg, fields=[{"loc": ["trade"], "msg": msg}])
-    fields = _v3_line_errors(data)
+    fields = _v3_line_errors(data, trade)
     if fields:
         raise app_error("invalid", fields[0]["msg"], fields=fields)
     await _lock_and_check_trade(s, vendor, trade)  # 같은 업체의 확인이 여기서 줄 선다
     confirmed = await repo.price_sets(s, [vendor.id], trade, ("confirmed",))
-    now = next((x.version for x in confirmed if x.rows_ver == V3), 0)
+    now = next((x.version for x in confirmed if x.rows_ver == V3_OF[trade]), 0)
     if data.base_version != now:
         raise app_error("stale", STALE)
     try:
@@ -1139,7 +1186,7 @@ async def confirm_prices_v3(
             version=version,
             status="confirmed",
             confirmed_at=now_utc(),
-            rows_ver=V3,
+            rows_ver=V3_OF[trade],
         )
         s.add(ps)
         await s.flush()
@@ -1205,7 +1252,7 @@ async def confirmed_prices(
     if not vendor_ids:
         return {}
     sets = await repo.price_sets(s, vendor_ids, trade, ("confirmed",))
-    sets = [x for x in sets if x.rows_ver != V3]
+    sets = [x for x in sets if x.rows_ver not in V3_VERS]
     vendors = await repo.vendors_by_id(s, [x.vendor_id for x in sets])
     sets = [x for x in sets if vendors[x.vendor_id].status == "approved"]
     lines = await repo.price_lines(s, [x.id for x in sets])
@@ -1245,33 +1292,57 @@ async def estimates_v3_for(
 ) -> dict[uuid.UUID, EstimateV3Out]:
     """고객 가견적 v3 여러 업체 (C10 · D06 목록): 승인된 업체가 확인한 v3 단가 × 이 집 계산 엔진 수량.
     확인한 v3 묶음이 없는 업체는 빠진다('가견적 준비 중', D06 A). 고른 벽지 줄이 '빼기'면 paper_ok False.
+    '다른 줄에 포함' 대상이 이 집에서 값을 받지 않는 업체(고르지 않은 벽지 · 일에 포함)도 빠진다.
     grade를 주면 그 벽지로 센다(비교 %의 표준견적서도 그 벽지)."""
-    if trade != "dobae" or not vendor_ids:
+    if trade not in V3_OF or not vendor_ids:
         return {}
     sets = [
-        x for x in await repo.price_sets(s, vendor_ids, trade, ("confirmed",)) if x.rows_ver == V3
+        x
+        for x in await repo.price_sets(s, vendor_ids, trade, ("confirmed",))
+        if x.rows_ver == V3_OF[trade]
     ]
     vendors = await repo.vendors_by_id(s, [x.vendor_id for x in sets])
     sets = [x for x in sets if vendors[x.vendor_id].status == "approved"]
     if not sets:
         return {}
     lines = await repo.price_lines(s, [x.id for x in sets])
-    h = _home_v3(project, grade)
-    std = _std_v3(h)
-    basis, market = _basis_v3(h, std)
+    if trade == "mokgong":
+        qty: estimate.QtyOf = _mok_qty_v3(project)
+        basis, market, g = _mok_basis_v3(project), True, None
+    else:
+        h = _home_v3(project, grade)
+        std = _std_v3(h)
+        qty, g = std.qty, h.grade
+        basis, market = _basis_v3(h, std)
     out: dict[uuid.UUID, EstimateV3Out] = {}
     for x in sets:
         tax = vendors[x.vendor_id].tax_kind
         e = estimate.estimate_v3(
             _prices_v3(lines[x.id]),
-            std.qty,
-            grade=h.grade,
+            qty,
+            grade=g,
             exempt=tax in NO_VAT,
             standard_total=basis,
             whole=market,
+            rows=estimate.V3_ROWS_OF[trade],
         )
-        out[x.vendor_id] = _estimate_v3_out(e, x, tax)
+        if (
+            not e.included_ok
+        ):  # 포함 대상이 이 집에 없어 값이 빠진 가견적은 내지 않는다(담기 · 실측 409 no_estimate)
+            continue
+        out[x.vendor_id] = _estimate_v3_out(e, x, tax, trade)
     return out
+
+
+def _mok_basis_v3(p: "ProjectOut") -> int | None:
+    """목공 가견적 v3 '표준견적서보다 몇 %' 기준: 화면 표준견적서와 같은 시장 단가 견적
+    (quote.service.standard_basis와 같은 조건 market_basis.screen_market). 화면 표준견적서가 시장 단가가
+    아니면(공공 기준) 목공 v3 줄과 견줄 수 없어 % 없음"""
+    trades = {t for t in ("dobae", "mokgong") if getattr(p.trades, t) is not None}
+    if not market_basis.screen_market(trades):
+        return None
+    area, basis, items, part, scope = _mok_in(p)
+    return market_basis.basis_total("mokgong", area, basis, None, scope, items, part)
 
 
 async def estimate_v3_for(
@@ -1399,11 +1470,24 @@ async def set_review_link_status(
 # ---- 실측 영업일 (0038): 업체가 미리 등록하고, 고객은 이 안의 빈 반나절만 골라요 ----
 
 
-async def get_open_days(s: AsyncSession, vendor: User) -> OpenDaysOut:
+OPEN_HOLIDAY_DAYS = 400  # 영업일 달력에 보여 줄 공휴일 범위(이번 달 1일부터)
+
+
+def _open_holidays(today: date) -> list[OpenHolidayOut]:
+    start = today.replace(day=1)
+    end = start + timedelta(days=OPEN_HOLIDAY_DAYS)
+    return [OpenHolidayOut(day=d, name=n) for d, n in sorted(HOLIDAYS.items()) if start <= d <= end]
+
+
+async def get_open_days(s: AsyncSession, vendor: User, today: date) -> OpenDaysOut:
     v = await s.get(Vendor, vendor.id, populate_existing=True)
     if v is None:
         raise AppError(404, "not_found", "업체 정보를 찾을 수 없어요.")
-    return OpenDaysOut(open_weekdays=list(v.open_weekdays or []), off_days=list(v.off_days or []))
+    return OpenDaysOut(
+        open_weekdays=list(v.open_weekdays or []),
+        off_days=list(v.off_days or []),
+        holidays=_open_holidays(today),
+    )
 
 
 async def save_open_days(
@@ -1416,4 +1500,4 @@ async def save_open_days(
         .values(open_weekdays=data.open_weekdays, off_days=off)
     )
     await s.commit()
-    return await get_open_days(s, vendor)
+    return await get_open_days(s, vendor, today)

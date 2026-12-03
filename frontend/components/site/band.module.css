@@ -42,19 +42,6 @@ a.pi:hover { background: var(--mj-fill); color: var(--mj-text); }
 .tabPj { align-self: center; flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mj-text); font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); text-decoration: none; }
 .tabPj:hover { color: var(--mj-link); }
 .tabRowIn .chat { align-self: center; margin-left: auto; }
-.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; }
-.tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 36px; min-width: 96px; padding: 0 16px; border: 0; border-radius: 10px 10px 0 0; background: transparent; color: var(--mj-text-sub); font: inherit; font-size: var(--mj-type-label); cursor: pointer; }
-.tab::after { content: ""; position: absolute; inset: -4px 0 0; }
-.tab b { font-weight: var(--mj-weight-semibold); }
-.tab:hover { background: color-mix(in srgb, var(--mj-surface) 60%, transparent); }
-.tabOn, .tabOn:hover { background: var(--mj-surface); color: var(--mj-text); }
-.tabOn b { font-weight: var(--mj-weight-heavy); color: var(--mj-link); }
-.tabNow { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
-/* 공사 순서 번호(목공 1 → 도배 2 → 바닥 3) */
-.tabNo { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--mj-line); color: var(--mj-text-sub); font-size: 11px; font-weight: var(--mj-weight-bold); }
-.tabOn .tabNo { background: var(--mj-primary); color: var(--mj-on-primary); }
-.tabDot { width: 7px; height: 7px; border-radius: 50%; background: var(--mj-danger); }
-.tab:focus-visible { outline: var(--mj-focus-w) solid var(--mj-focus); outline-offset: -2px; }
 .pjNow { display: flex; align-items: baseline; gap: 6px; margin: 0; white-space: nowrap; color: var(--mj-text); font-size: var(--mj-type-body); }
 .pjNow b { font-weight: var(--mj-weight-bold); }
 .pjNow span { font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); color: var(--mj-link); }
@@ -101,3 +88,8 @@ a.pi:hover { background: var(--mj-fill); color: var(--mj-text); }
 /* 어느 공사 화면에서든 재재 화면으로 돌아가는 길 */
 .chat { font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); color: var(--mj-link); text-decoration: none; }
 .chat:hover { text-decoration: underline; }
+
+/* 전체 탭(재재 화면): 공정마다 지금 단계 한 줄 */
+.allRows { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; list-style: none; font-size: var(--mj-type-label); color: var(--mj-text-sub); }
+.allRows b { color: var(--mj-text); font-weight: var(--mj-weight-semibold); }
+.allRows span { color: var(--mj-link); font-weight: var(--mj-weight-semibold); }

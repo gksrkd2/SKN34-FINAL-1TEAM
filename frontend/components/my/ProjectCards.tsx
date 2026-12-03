@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { ApiMyProject } from "@/lib/api/schedule";
 import type { BoardRow } from "@/lib/api/visit";
 import { dateSeoul, dateShort, dueText, won } from "@/lib/format";
-import { gradeLabel, sizeLabel, tradeLabel, visitState } from "@/lib/labels";
+import { gradeLabel, sizeLabel, TRADE_ORDER, tradeLabel, visitState } from "@/lib/labels";
 import { stepIndex } from "@/lib/guest/info";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -55,8 +55,9 @@ function VendorRows({ c, base }: { c: MyCard; base: string }) {
 function Card({ c }: { c: MyCard }) {
   const { p } = c;
   const base = `/projects/${encodeURIComponent(p.id)}`;
-  // 서버 단계 번호는 1부터, 칸은 0부터(#203). 공정이 둘이면 공정마다 한 줄(목공 → 도배 순)
-  const tracks = [...p.trade_steps].sort((a, b) => (a.trade === "mokgong" ? -1 : b.trade === "mokgong" ? 1 : 0));
+  // 서버 단계 번호는 1부터, 칸은 0부터(#203). 공정이 둘 이상이면 공정마다 한 줄(목공 → 타일 → 마루 → 도배 순)
+  const at = (t: string) => (TRADE_ORDER as readonly string[]).indexOf(t);
+  const tracks = [...p.trade_steps].sort((a, b) => at(a.trade) - at(b.trade));
   const small = [sizeLabel(p.size), p.trades.includes("dobae") ? gradeLabel(p.grades.dobae) : null, `마지막 소식 ${dateShort(dateSeoul(p.updated_at))}`].filter(Boolean).join(" · ");
   const todo = p.todo && p.todo.text ? p.todo : null;
   const todoHref = todo && inSite(todo.link) ? withTrade(todo.link, todo.trade) : null;

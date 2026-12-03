@@ -3,7 +3,7 @@
 // 목공 선택 항목을 켜고 끄면 총액이 얼마 바뀌는지 보여 준다.
 // 화면 틀은 내 공사 표준견적서(/projects/{id}/standard)와 같다: 큰 합계 → 줄 표(공급가 + 부가세) · 옆 AI 칸.
 // 숫자는 모두 POST /v2/market-quote(계산 엔진) 응답을 보이기만 한다. 공급가 · 부가세를 나눠 보이는 곳은 합계 표 하나다.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { GuestAsk } from "@/components/ai/GuestAsk";
 import { JoinDialog } from "@/components/auth/JoinDialog";
 import { Main, PageHead, WithAside } from "@/components/site/Frame";
@@ -19,6 +19,7 @@ import { Segmented } from "@/components/ui/Segmented";
 import type { components } from "@/lib/backend/schema";
 import { errorText } from "@/lib/backend/client";
 import { numText, won, wonFull } from "@/lib/format";
+import { tradeLabel } from "@/lib/labels";
 import { sumLines, tradeLines } from "@/lib/guest/market";
 import { v2Post } from "../api";
 import s from "./MarketQuote.module.css";
@@ -172,7 +173,7 @@ export function MarketQuote() {
 
           {q ? <MarketSheet q={q} /> : null}
           {q && q.options.length ? <Options q={q} f={f} set={set} toggle={toggle} /> : null}
-          {q ? <MarketTrust q={q} /> : null}
+          {q ? <MarketTrust qs={[q]} /> : null}
         </WithAside>
       </Main>
       {q ? (
@@ -218,11 +219,14 @@ function Conditions({ f, q, set, err, busy }: { f: Form; q: Out | null; set: (p:
   );
 }
 
-/** 줄 표: 공종마다 줄(수량 · 단가 · 금액) → 합계 표(순공사비 · 요율 · 공급가 + 부가세) */
-export function MarketSheet({ q }: { q: Out }) {
+/** 줄 표: 공종마다 줄(수량 · 단가 · 금액) → 합계 표(순공사비 · 요율 · 공급가 + 부가세).
+ *  title: 한 화면에 공정별로 여러 장을 놓을 때 제목(예: '목공 표준견적서 줄') */
+/** peek: 가입 전(12/2 2B) 공정마다 앞 줄 몇 개만 열고 나머지는 흐리게(합계는 그대로). 흐린 줄은 화면 읽기에서도 빼요 */
+export function MarketSheet({ q, title = "표준견적서 줄", peek }: { q: Out; title?: string; peek?: number }) {
+  const hid = useId();
   return (
-    <section className={s.group} aria-labelledby="mq-lines">
-      <h2 id="mq-lines" className={s.h2}>표준견적서 줄</h2>
+    <section className={s.group} aria-labelledby={hid}>
+      <h2 id={hid} className={s.h2}>{title}</h2>
       {q.trades.map((t) => (
         <div key={t.key} className={s.trade}>
           <h3 className={s.tradeHead}>
@@ -233,11 +237,21 @@ export function MarketSheet({ q }: { q: Out }) {
             </span>
             <b className="mj-num">{wonFull(t.total)}</b>
           </h3>
-          <QuoteLines lines={tradeLines(t)} caption={`${t.name} 줄`} />
+          {peek == null ? <QuoteLines lines={tradeLines(t)} caption={`${t.name} 줄`} /> : (
+            <>
+              <QuoteLines lines={tradeLines(t).slice(0, peek)} caption={`${t.name} 앞 줄`} />
+              {tradeLines(t).length > peek ? (
+                <div className={s.peekRest}>
+                  <div className={s.peekBlur} aria-hidden="true"><QuoteLines lines={tradeLines(t).slice(peek)} caption={`${t.name} 나머지 줄`} /></div>
+                  <p className={s.peekNote}>나머지 {tradeLines(t).length - peek}줄은 가입하면 수량 · 단가까지 다 보여요</p>
+                </div>
+              ) : null}
+            </>
+          )}
           <details className={s.why}>
             <summary>수량 · 단가 근거 보기</summary>
             <ul>
-              {t.lines.map((l, i) => (
+              {(peek == null ? t.lines : t.lines.slice(0, peek)).map((l, i) => (
                 <li key={`${l.item}-${i}`}>
                   <b>{l.name}</b>
                   <span>수량: {l.qty_why}</span>
@@ -309,24 +323,42 @@ function Options({ q, f, set, toggle }: { q: Out; f: Form; set: (p: Partial<Form
   );
 }
 
-/** 믿어도 될까요 · 용어 */
-export function MarketTrust({ q }: { q: Out }) {
+/** 믿어도 될까요 · 용어. 공정별 견적을 받으면 표본 수 · 품삯 · 철거 안내를 공정마다 그 견적 값으로 보여요.
+ * 표본 수(quotes)가 0인 견적(데코타일)은 업체 견적 자료가 없어 표준일위대가 · 팀 가정 자재값으로 센 것이에요 */
+const REMOVE: Record<string, string> = { dobae: "기존 벽지", mokgong: "몰딩", floor: "기존 바닥재" };
+const MOK_WORDS = new Set(["걸레받이 / 몰딩", "문선"]);
+
+export function MarketTrust({ qs }: { qs: Out[] }) {
+  const keys = qs.flatMap((q) => q.trades.map((t) => t.key));
+  const name = (q: Out) => q.trades.map((t) => tradeLabel(t.key)).join(" · ");
+  const sampled = qs.filter((q) => q.quotes > 0);
+  const unsampled = qs.filter((q) => q.quotes === 0);
+  const one = qs.length === 1 && sampled.length === 1 ? sampled[0] : null;
+  const samples = sampled.map((q) => `${name(q)} ${q.quotes}건`).join(" · ");
+  // 품삯은 견적의 인건비 줄 이름 · 단가 그대로(예: '바닥 인건비 (보조)')
+  const wages = sampled.flatMap((q) => q.trades.flatMap((t) => {
+    const ln = t.lines.find((x) => x.kind === "labor");
+    return ln ? [`${ln.name} 하루 ${won(ln.unit_price)}`] : [];
+  })).join(", ");
+  const removes = keys.flatMap((k) => (REMOVE[k] ? [REMOVE[k]] : []));
   return (
     <>
       <section className={s.group} aria-labelledby="mq-trust">
         <h2 id="mq-trust" className={s.h2}>이 금액을 믿어도 될까요?</h2>
         <ol className={s.checkList}>
-          <li>단가는 실제 업체 견적서 {q.quotes}건에서 가장 흔한 값(중앙값)이에요.</li>
-          <li>수량은 평형 × {q.quotes}건의 평균 비율로 어림했어요. 실측하면 집 구조에 따라 달라져요.</li>
-          <li>인건비는 &lsquo;사람 수 × 하루 품삯&rsquo;이에요. 도배공 하루 30만 원, 목수 하루 35만 원이 업체 견적에서 가장 흔했어요.</li>
-          <li>기존 벽지 · 몰딩 철거, 폐기물 처리, 짐 옮기기는 이 견적에 없어요. 업체 견적에 따로 있는지 확인하세요.</li>
+          {one ? <li>단가는 실제 업체 견적서 {one.quotes}건에서 가장 흔한 값(중앙값)이에요.</li>
+            : sampled.length ? <li>단가는 공정마다 실제 업체 견적서에서 가장 흔한 값(중앙값)이에요({samples}).</li> : null}
+          {sampled.length ? <li>{one ? `수량은 평형 × ${one.quotes}건의 평균 비율로 어림했어요.` : "수량은 평형 × 그 공정 견적서들의 평균 비율로 어림했어요."} 실측하면 집 구조에 따라 달라져요.</li> : null}
+          {unsampled.length ? <li>{unsampled.map(name).join(" · ")}는 모은 업체 견적서가 없어요. 시공비는 표준일위대가 품 × 노임, 자재값은 팀 가정값으로 셌어요(줄마다 근거를 적었어요).</li> : null}
+          {wages ? <li>인건비는 &lsquo;사람 수 × 하루 품삯&rsquo;이에요. 업체 견적에서 가장 흔한 품삯은 {wages}이에요.</li> : null}
+          <li>{removes.length ? `${removes.join(" · ")} 철거, ` : ""}폐기물 처리, 짐 옮기기는 이 견적에 없어요. 업체 견적에 따로 있는지 확인하세요.</li>
           <li>업체 견적이 이보다 크게 높거나 낮으면, 빠지거나 더해진 줄이 있는지 이 표와 줄마다 맞춰 보세요.</li>
         </ol>
       </section>
       <section className={s.group} aria-labelledby="mq-words">
         <h2 id="mq-words" className={s.h2}>용어 사전</h2>
         <dl className={s.glossary}>
-          {GLOSSARY.map(([t, d]) => (
+          {GLOSSARY.filter(([t]) => keys.includes("mokgong") || !MOK_WORDS.has(t)).map(([t, d]) => (
             <div key={t}>
               <dt>{t}</dt>
               <dd>{d}</dd>

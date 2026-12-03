@@ -31,9 +31,10 @@ export default async function GuidePage({ searchParams }: Props) {
         <div className={s.two}>
           <section className={s.group} aria-labelledby="g-first">
             <div className={s.gh}><h2 id="g-first">처음이에요</h2><span className={s.meta}>순서대로 읽어요</span></div>
+            {/* 12/1 시안: 읽을거리 링크는 새 탭으로 열어 하던 화면을 잃지 않게 해요 */}
             <ol className={s.path}>
               {PATH.map((x, i) => (
-                <li key={x.href}><Link href={x.href}><span className={s.num} aria-hidden="true">{i + 1}</span><span>{x.title}</span></Link></li>
+                <li key={x.href}><Link href={x.href} target="_blank" rel="noopener"><span className={s.num} aria-hidden="true">{i + 1}</span><span>{x.title}</span></Link></li>
               ))}
             </ol>
           </section>
@@ -42,7 +43,7 @@ export default async function GuidePage({ searchParams }: Props) {
             <ul className={s.tiles}>
               {visibleTopics().map((t) => (
                 <li key={t.key}>
-                  <Link className={s.tile} href={topicHref(t)}>
+                  <Link className={s.tile} href={topicHref(t)} target="_blank" rel="noopener">
                     <span className={s.tileIc} aria-hidden="true"><Icon name={t.icon} size={20} /></span>
                     <span><b>{t.label}</b><small>{t.desc}</small></span>
                   </Link>

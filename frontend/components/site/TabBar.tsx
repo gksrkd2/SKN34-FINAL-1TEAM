@@ -6,8 +6,8 @@ import { TabBarNav } from "./TabBarNav";
 import { getShellData } from "./who";
 
 export async function TabBar() {
-  const { session, unread } = await getShellData();
+  const { session, unread, chatUnread } = await getShellData();
   const tabs = session ? TABS[session.role] : undefined;
   if (!tabs) return null;
-  return <TabBarNav tabs={tabs} counts={{ notify: unread }} role={session!.role} />;
+  return <TabBarNav tabs={tabs} counts={{ notify: unread, chat: chatUnread }} role={session!.role} />;
 }

@@ -53,3 +53,10 @@
 .lgTaken { background: var(--mj-fill-strong); border-radius: 50% !important; }
 .lgEx { background: var(--mj-surface); border-radius: 50% !important; box-shadow: inset 0 0 0 1.5px var(--mj-line-control); position: relative; }
 .lgEx::after { content: ""; position: absolute; left: 1px; right: 1px; top: 5px; height: 2px; background: var(--mj-text-mute); }
+/* 두 달 나란히(실측 기간 답하기 시안). 폰은 위아래, 웹은 옆으로 · 칸은 낮게 */
+.multi .months { gap: 16px; }
+@media (min-width: 1024px) {
+  .wide.multi { --cell: 48px; --pad: 3px; }
+  .multi .months { flex-direction: row; gap: 24px; }
+  .multi .month { flex: 1 1 0; min-width: 0; }
+}

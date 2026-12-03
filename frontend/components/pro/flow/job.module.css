@@ -1,0 +1,37 @@
+/* 공사 단계(시안 11-30): 공사 날짜 카드 · 지금 할 일 띠 · 기록 */
+.dateCard { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); }
+.lab { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.range { font-size: var(--mj-size-28); font-weight: var(--mj-weight-heavy); color: var(--mj-text); line-height: 1.2; }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.stats div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); min-width: 0; }
+.stats span { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.stats b { font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.note { margin: 4px 0 0; font-size: var(--mj-type-caption); color: var(--mj-text-sub); }
+.note a { color: var(--mj-link); }
+
+.todo { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; padding: 16px 20px; border-radius: var(--mj-radius-group); background: var(--mj-gray-900); color: var(--mj-white); }
+.todoTx { display: flex; flex-direction: column; gap: 2px; flex: 1 1 260px; min-width: 0; }
+.todoTx span { font-size: var(--mj-type-caption); opacity: 0.7; }
+.todoTx b { font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); }
+.todoTx small { font-size: var(--mj-type-caption); opacity: 0.8; }
+.todoActs { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.card { display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); min-width: 0; }
+.cardT { margin: 0; font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--mj-line-soft); font-size: var(--mj-type-caption); color: var(--mj-text); }
+.list li:last-child { border-bottom: 0; }
+.list li span { display: flex; flex-direction: column; min-width: 0; }
+.list small { color: var(--mj-text-mute); }
+.ok { color: var(--mj-primary); }
+.no { color: var(--mj-text-mute); font-weight: var(--mj-weight-regular); }
+
+.rightT { margin: 0; font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.timeline { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.timeline li { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-radius: var(--mj-radius-field); font-size: var(--mj-type-label); color: var(--mj-text); }
+.timeline small { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.latest { background: var(--mj-primary-weak); }
+.latest small { color: var(--mj-primary); }
+.latest span { font-weight: var(--mj-weight-semibold); }
+
+@media (max-width: 599px) { .stats { grid-template-columns: minmax(0, 1fr); } }

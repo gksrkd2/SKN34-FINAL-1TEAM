@@ -93,6 +93,24 @@ def test_overview_of_two_trades(api):
     ]
 
 
+def test_overview_flow_hands_off_to_next_trade(api):
+    """전체 탭 흐름: 목공 지난 일 → 목공 끝 → 이제 도배 차례 (도배는 다시 골라 지난 일이 없다).
+    공사 시작일을 3일 앞으로 당겨 둔 집이라 '시작'은 날짜가 앞이어도 날짜 정하기 뒤에 선다"""
+    _customer, pid, _dm, _ = finished_and_reselected(api)
+    flow = api.get(f"/projects/{pid}/overview").json()["flow"]
+    got = [(x["kind"], x["trade"]) for x in flow]
+    assert got[0] == ("standard", None)
+    mok = [k for k, t in got if t == "mokgong"]
+    assert mok == ["asked", "quoted", "deal", "dates", "started", "done"]
+    assert got[-1] == ("handoff_done", "dobae")
+    last = flow[-1]
+    assert (last["prev"], last["text"]) == ("mokgong", "목공 공사가 끝났어요. 이제 도배 차례예요")
+    assert all(x["on"] for x in flow)  # 지금 말(순서 · 같이 담기)은 없다
+    assert "all_done" not in [k for k, _ in got]
+    deal = next(x for x in flow if x["kind"] == "deal")
+    assert deal["text"] == "목공 업체 확정 · 바름집수리. 이제 공사 날짜를 정해요"
+
+
 def test_my_projects_list(api):
     _customer, pid, _, _ = finished_and_reselected(api)
     fresh = api.post("/projects", json=project_body(**NOWON_32)).json()["id"]
@@ -116,6 +134,26 @@ def test_my_projects_list(api):
     assert datetime.fromisoformat(old["updated_at"]) > datetime.fromisoformat(old["created_at"])
     login(api, "barum@mitjip.test")
     assert api.get("/projects").status_code == 403
+
+
+def test_standard_amount_is_one_source(api):
+    """표준견적서 금액은 한 출처: 개요 금액 · 서류 · 공정 탭 표준견적서(시장 단가)가 같은 값이에요"""
+    _customer, pid, _dm, _dd = finished_and_reselected(api)
+    parts = api.get(f"/v2/projects/{pid}/market-quotes").json()["parts"]
+    screen = {x["trade"]: x["quote"]["total"] for x in parts}
+    assert set(screen) == {"dobae", "mokgong"}
+    money = api.get(f"/projects/{pid}/overview").json()["money"]
+    dob = next(m for m in money["by_trade"] if m["trade"] == "dobae")
+    assert (dob["source"], dob["total"]) == (
+        "standard",
+        screen["dobae"],
+    )  # 도배는 다시 골라 표준견적서
+    docs = api.get(f"/projects/{pid}/docs").json()
+    latest = {x["trade"]: x["total"] for x in docs["standard"] if x["latest"]}
+    assert latest == screen
+    assert docs["standard_total"] == sum(screen.values())
+    cmp = api.get(f"/projects/{pid}/quotes?trade=dobae").json()
+    assert cmp["standard_total"] == screen["dobae"]
 
 
 def test_docs(api):

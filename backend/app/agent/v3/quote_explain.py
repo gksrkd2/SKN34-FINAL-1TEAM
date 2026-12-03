@@ -7,7 +7,7 @@
 import re
 
 from app.agent.v3 import templates
-from app.agent.v3.answer import KB, Part, Task, calc_box, knowledge, line_box
+from app.agent.v3.answer import KB, Part, Task, calc_box, knowledge, line_box, use_card
 from app.agent.v3.schemas import CalcBox, Choice, StandardLineFact, UiCard
 from app.knowledge import bm25
 from app.knowledge.suggest import COMMON
@@ -25,6 +25,8 @@ STANDARD_TOTAL_Q = re.compile(
 )
 VAT_Q = re.compile(r"부가세|공급가|VAT", re.IGNORECASE)
 ASK_QUOTE_TARGET = "표준견적서 전체 금액과 개별 항목 중 어떤 부분을 확인하고 싶으세요?"
+FLOOR_Q = re.compile(r"바닥|마루|장판|데코타일")
+FLOOR_QUOTE_CARD = "floor.price.quote-check"
 # 줄 이름에 없는 말 → 줄 이름 낱말 (화면 말 그대로)
 ALIAS = {
     "뜯": "철거",
@@ -72,6 +74,7 @@ def run(task: Task, kb: KB) -> Part:
     lines: list[str] = []
     allowed: list[str] = []
     trade = task.trades[0] if task.trades else None
+    floor_check = None  # 바닥 실측 견적서 비교일 때 본답 뒤에 붙일 카드
     target = kb.interpretations.get(("quote_explanation", q))
     if target in (None, "other") and ESTIMATE_Q.search(q) and f.estimates:
         lines.append(templates.ESTIMATE_GAP)
@@ -118,6 +121,9 @@ def run(task: Task, kb: KB) -> Part:
         part.cards.append(
             UiCard(kind="next_step", choices=[Choice(text="실측 견적서 비교", action="quotes")])
         )
+        # 바닥 견적서는 금액 비교 대신 볼 항목 카드(자재값 · 시공비 · 본드 · 철거 · 단위)를 본답 뒤에 붙여요
+        if "floor" in task.trades or FLOOR_Q.search(q):
+            floor_check = kb.cards.by_id.get(FLOOR_QUOTE_CARD)
     else:
         if target in ("other", "unclear"):
             part.unknown.append(ASK_QUOTE_TARGET)
@@ -156,4 +162,6 @@ def run(task: Task, kb: KB) -> Part:
     )
     if how == "unknown":
         part.unknown = []
+    if floor_check is not None and not any(FLOOR_QUOTE_CARD in c for c in part.used_cards):
+        use_card(part, kb, floor_check, route="quote_explanation", trade="floor", facts=f)
     return part

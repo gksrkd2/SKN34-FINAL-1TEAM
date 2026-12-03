@@ -21,8 +21,12 @@ from app.visit.schemas import (
     CancelIn,
     ChangeOut,
     DeclineIn,
+    OneDayOut,
+    PickBatchIn,
+    PickBatchOut,
     PickOut,
     ProposeIn,
+    QuoteAckOut,
     QuoteBoardOut,
     ReselectIn,
     ReselectOut,
@@ -35,6 +39,8 @@ from app.visit.schemas import (
     VendorScheduleOut,
     VendorVisitDetailOut,
     VendorVisitStateOut,
+    VisitBatchIn,
+    VisitBatchOut,
     VisitCreateIn,
     VisitCreateOut,
     VisitDraftOut,
@@ -50,7 +56,7 @@ from app.visit.schemas import (
 
 router = APIRouter(tags=["업체 고르기 · 실측 요청"])
 customer_only = require_role("customer")
-Trade = Literal["dobae", "mokgong"]
+Trade = Literal["dobae", "mokgong", "floor", "tile"]
 Grade = Literal["economy", "basic"]
 ICS = {200: {"content": {"text/calendar": {"schema": {"type": "string"}}}}}
 
@@ -72,16 +78,16 @@ Session = Depends(visit_session, scope="function")
 @router.get(
     "/projects/{project_id}/vendors",
     response_model=VendorListOut,
-    summary="이 집 업체 고르기 · 가견적 낮은 순 (내 프로젝트만)",
+    summary="이 집 업체 고르기 · 정렬: 가견적 낮은 순(기본) · 평점 · 리뷰 수 · 답 빠른 순 (내 프로젝트만)",
 )
 async def vendors(
     project_id: uuid.UUID,
     trade: Trade,
-    sort: Literal["estimate"] = "estimate",
+    sort: Literal["estimate", "rating", "reviews", "reply"] = "estimate",
     user: User = Depends(customer_only),
     s: AsyncSession = Session,
 ) -> VendorListOut:
-    return await service.vendors_for(s, user, project_id, trade)
+    return await service.vendors_for(s, user, project_id, trade, sort)
 
 
 @router.get(
@@ -165,6 +171,47 @@ async def visits(
     s: AsyncSession = Session,
 ) -> VisitListOut:
     return await service.visits_for(s, user, project_id, trade, today_seoul(), now_utc())
+
+
+@router.post(
+    "/projects/{project_id}/visits/batch",
+    response_model=VisitBatchOut,
+    summary="실측 요청 묶음: 공정마다 담은 업체에 한 번에. 공정 하나가 안 되면 그 줄만 error (12/2 #286)",
+)
+async def request_visits_batch(
+    project_id: uuid.UUID,
+    data: VisitBatchIn,
+    user: User = Depends(customer_only),
+    s: AsyncSession = Session,
+) -> VisitBatchOut:
+    return await flow.request_batch(s, user, project_id, data, now_utc())
+
+
+@router.post(
+    "/projects/{project_id}/visits/pick-batch",
+    response_model=PickBatchOut,
+    summary="실측 날짜 묶음 수락: 요청마다 반나절 하나. 업체가 바꿔 안 되는 줄만 error(409 등) (12/2 #286)",
+)
+async def pick_visits_batch(
+    project_id: uuid.UUID,
+    data: PickBatchIn,
+    user: User = Depends(customer_only),
+    s: AsyncSession = Session,
+) -> PickBatchOut:
+    return await flow.pick_batch(s, user, project_id, data, now_utc())
+
+
+@router.get(
+    "/projects/{project_id}/visits/one-day",
+    response_model=OneDayOut,
+    summary="하루에 몰기 제안: 날짜를 낸 업체 중 가장 많이 올 수 있는 하루와 업체마다 반나절(제안만, 12/2 7A)",
+)
+async def visits_one_day(
+    project_id: uuid.UUID,
+    user: User = Depends(customer_only),
+    s: AsyncSession = Session,
+) -> OneDayOut:
+    return await flow.one_day(s, user, project_id, now_utc())
 
 
 @router.post(
@@ -301,6 +348,20 @@ async def send_quote(
     s: AsyncSession = Session,
 ) -> QuoteBoardOut:
     return await service.send_quote(s, vendor, visit_id, today_seoul())
+
+
+@router.post(
+    "/projects/{project_id}/quotes/{quote_id}/ack",
+    response_model=QuoteAckOut,
+    summary="받은 실측 견적서 확인 = 실측 완료 (그 요청 고객 · 보낸 버전 · 한 번, 12/2 #286)",
+)
+async def ack_quote(
+    project_id: uuid.UUID,
+    quote_id: uuid.UUID,
+    user: User = Depends(customer_only),
+    s: AsyncSession = Session,
+) -> QuoteAckOut:
+    return await service.ack_quote(s, user, project_id, quote_id, now_utc())
 
 
 @router.get(

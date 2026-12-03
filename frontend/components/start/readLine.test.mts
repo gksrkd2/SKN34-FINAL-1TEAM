@@ -36,6 +36,7 @@ test("리뷰 회귀: 안 산다는 말은 빈 집이에요", () => {
   assert.equal(read("거기 안 살아요").occupied, false);
   assert.equal(read("거주하지 않아요").occupied, false);
   assert.equal(read("지금 살고 있어요").occupied, true);
+  assert.equal(read("서대문구 아파트예요. 살면서 공사해요").occupied, true);
   assert.equal(read("이사 전이라 비어 있어요").occupied, false);
 });
 

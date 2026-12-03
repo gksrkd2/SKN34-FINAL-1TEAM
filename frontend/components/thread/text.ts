@@ -35,6 +35,8 @@ export function readOnlyText(role: "customer" | "vendor", reason: string | null,
 
 /** 빠른 답(화면 상수, api.md 7장) — 고객 · 실측 전 · 쓸 수 있을 때만 */
 export const QUICK_REPLIES = ["도착 전에 연락 주세요", "주차 안내를 보낼게요"] as const;
+/** 업체 빠른 답(쓸 수 있는 대화에서 늘) */
+export const VENDOR_QUICK = ["다른 날짜로 다시 잡을까요?", "알겠습니다, 감사합니다"] as const;
 
 /** 글 1,000자까지(backend thread.models BODY_MAX) */
 export const BODY_MAX = 1000;

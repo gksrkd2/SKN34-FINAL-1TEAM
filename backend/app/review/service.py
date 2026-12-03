@@ -51,7 +51,11 @@ def masked(name: str | None) -> str:
 
 def context_label(sgg: str, trade: str, grade: str | None) -> str:
     """'노원구 아파트 · 실크' (쓸 때 사본)"""
-    what = GRADE_PAPER.get(grade or "", "도배") if trade == "dobae" else "목공"
+    what = (
+        GRADE_PAPER.get(grade or "", "도배")
+        if trade == "dobae"
+        else {"mokgong": "목공", "floor": "마루", "tile": "타일"}.get(trade, trade)
+    )
     return f"{sgg} 아파트 · {what}"[:60]
 
 

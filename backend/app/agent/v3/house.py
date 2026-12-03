@@ -3,7 +3,7 @@
 - 결론: 담당이 만든 첫 문장을 그대로 올린다(새 글을 짓지 않음).
 - 이 집 견적서 카드: 질문과 맞는 표준견적서 줄을 계산 엔진 값 그대로 옮긴다(수량 · 단가 · 금액). 금액을 만들지 않는다.
 - 업체에 요청할 말: 정해 둔 정중한 부탁 2줄. 숫자는 그 줄의 계산 값 글자만, 계산 값이 없으면 숫자를 쓰지 않는다.
-  판정(하자예요 · 보상하세요)은 쓰지 않는다. 전문 공종이 제공한 문구를 쓰고, 기존 문구는 도배 · 목공 · 견적서 줄 질문에 붙인다.
+  판정(하자예요 · 보상하세요)은 쓰지 않는다. 전문 공종이 제공한 문구를 쓰고, 기존 문구는 도배 · 목공 · 바닥 · 견적서 줄 질문에 붙인다.
 """
 
 import re
@@ -14,7 +14,7 @@ from app.agent.v3.schemas import AgentAnswer, CompareTable, StandardLineFact, Ta
 from app.agent.v3.templates import EXTRACT_SUMMARY_LEAD, josa
 
 ON_ROUTES = ("trade", "quote_explanation")
-ON_TRADES = ("dobae", "mokgong")
+ON_TRADES = ("dobae", "mokgong")  # 바닥은 주 담당이 바닥일 때만
 PROBLEM = re.compile(
     r"곰팡|들뜸|들떠|들뜨|금\s*갔|갈라|누수|물\s*자국|결로|썩|깨짐|깨졌|벗겨|안\s*닫|흔들|그을|냄새|벌어|빈\s*소리|하자|보수|울어|운\s*곳"
 )
@@ -43,6 +43,33 @@ PROBLEM_NAME = {
     "울어": "벽지가 운 곳",
     "운": "벽지가 운 곳",
 }
+# 바닥 질문(공종 floor)의 문제 낱말 · 작업 이름 · 업체에 말할 이름
+FLOOR_PROBLEM = re.compile(PROBLEM.pattern + r"|들떴|삐걱|단차|솟|찍혔|찍힌|긁혔|긁힌|변색")
+FLOOR_WORK = re.compile(r"(레벨링|바탕\s*처리|걸레받이|덧방|철거)")
+FLOOR_PROBLEM_NAME = {
+    **PROBLEM_NAME,
+    "들뜸": "바닥 들뜸",
+    "들떠": "바닥 들뜸",
+    "들뜨": "바닥 들뜸",
+    "들떴": "바닥 들뜸",
+    "벌어": "벌어진 이음매",
+    "삐걱": "삐걱거리는 곳",
+    "단차": "높이 차이",  # 괄호로 끝나면 조사가 '이(가)'가 돼요
+    "솟": "솟아오른 곳",
+    "찍": "찍힌 곳",
+    "긁": "긁힌 곳",
+    "변색": "색이 변한 곳",
+    "울어": "바닥재가 운 곳",
+    "운": "바닥재가 운 곳",
+}
+# 아직 생기지 않은 일을 묻는 바닥 질문('러그 깔면 썩어요?' · '오래 되면 냄새나나요?')에는 원인 확인 부탁이 딴말이에요
+FLOOR_ASK = re.compile(
+    r"(?:깔면|깔아도|덮으면|덮어도|붙이면|붙여도|오래\s*(?:되|쓰|두|깔)[가-힣]*)"
+    r".{0,16}(?:썩|곰팡|냄새|들뜨|들떠|변색|벌어|울)[가-힣]{0,6}(?:나요|어요|아요|까요|음|함|피나요|나나요)\s*\?*$"
+    r"|(?:심함|심한가요)\s*\?*$"
+    r"|기\s?쉬(?:워요|운가요|울까요)\s*\?*$|(?:으면|[지나되]면)[^.?!]{0,24}수\s?있(?:어요|나요|을까요)\s*\?*$"
+)
+FLOOR_HAPPENED = re.compile(r"[았었였했됐졌났떴겼렸혔폈랐]|(?<!수 )있어요|있는데|는데")
 STATE_NOTE = {
     "included": "합계에 들어가요",
     "bundled": "다른 줄에 묶여 있어요",
@@ -92,7 +119,7 @@ def _card(ln: StandardLineFact) -> UiCard | None:
     )
 
 
-def _vendor(q: str, ln: StandardLineFact | None) -> tuple[str, ...]:
+def _vendor(q: str, ln: StandardLineFact | None, floor: bool = False) -> tuple[str, ...]:
     """업체에 그대로 보낼 정중한 부탁 2줄(고객이 먼저 줄 것 하나 · 마지막은 견적서에 적어 달라)."""
     if ln is not None:
         name = ln.name
@@ -107,21 +134,25 @@ def _vendor(q: str, ln: StandardLineFact | None) -> tuple[str, ...]:
                 "실측 날 집을 보시고 대략적인 범위를 알려 주실 수 있을까요?"
             )
         return (first, f"정해진 작업 범위와 금액을 {name} 줄에 나눠 견적서에 적어 주세요.")
-    work = WORK.search(q)
-    bad = PROBLEM.search(q)
+    work = (FLOOR_WORK if floor else WORK).search(q)
+    bad = (FLOOR_PROBLEM if floor else PROBLEM).search(q)
+    names = FLOOR_PROBLEM_NAME if floor else PROBLEM_NAME
+    photo = "바닥 사진" if floor else "벽 사진"
+    if floor and bad and FLOOR_ASK.search(q) and not FLOOR_HAPPENED.search(q):
+        return ()
     if bad and not PERIOD.search(
         q
     ):  # '보수 기간은 언제까지?'처럼 기간을 물으면 원인 확인 부탁이 아니에요
-        stem = next((v for k, v in PROBLEM_NAME.items() if k in bad.group(0)), "")
+        stem = next((v for k, v in names.items() if k in bad.group(0)), "")
         what = stem or (work.group(1) if work else "이 부분")
         return (
             f"{josa(what, '이', '가')} 왜 그런지 원인부터 확인해 주실 수 있을까요? 그 자리 사진을 먼저 보내 드릴게요.",
             "어떻게 고칠지와 그 비용을 견적서에 따로 나눠 적어 주세요.",
         )
-    if work:
+    if work and not (floor and PERIOD.search(q)):  # 바닥 기간 질문에 작업 부탁 줄은 딴말이에요
         w = work.group(1)
         return (
-            f"우리 집에 {josa(w, '이', '가')} 필요한지 알고 싶어요. 벽 사진을 보내 드리면 확인해 주실 수 있을까요?",
+            f"우리 집에 {josa(w, '이', '가')} 필요한지 알고 싶어요. {photo}을 보내 드리면 확인해 주실 수 있을까요?",
             f"필요하면 작업 범위와 금액을 견적서에 {w} 줄로 나눠 적어 주세요.",
         )
     return ()
@@ -136,7 +167,8 @@ def shape(
 ) -> AgentAnswer:
     """마지막 검사를 마친 답에 이 집 답 모양을 입힌다. 해당하지 않으면 답을 그대로 돌려준다."""
     trades = set(task.trades) | ({trade} if trade else set())
-    has_house_rules = bool(trades & set(ON_TRADES)) or task.route == "quote_explanation"
+    floor = (trade or (task.trades[0] if task.trades else "")) == "floor"
+    has_house_rules = bool(trades & set(ON_TRADES)) or floor or task.route == "quote_explanation"
     if task.route not in ON_ROUTES or not (has_house_rules or vendor_request):
         return ans
     if ans.failed or ans.ask is not None or not ans.sections or not ans.sections[0].sentences:
@@ -160,7 +192,7 @@ def shape(
     if vendor_request is not None and ln is None:
         vendor = vendor_request
     else:
-        vendor = _vendor(question, ln) if has_house_rules else ()
+        vendor = _vendor(question, ln, floor) if has_house_rules else ()
     card = _card(ln) if ln is not None else None
     if not vendor and card is None:
         return ans

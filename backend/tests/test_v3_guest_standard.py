@@ -6,6 +6,8 @@ from datetime import timedelta
 from app.shared.clock import today_seoul
 from tests.conftest import query
 from tests.helpers import signup
+from tests.test_v3_project_home import HOME as PROJECT_HOME
+from tests.test_v3_project_home import create
 
 URL = "/guest/standard"
 HOME = {"sido": "seoul", "sgg": "노원구", "emd": "상계동", "area_m2": "69.4",
@@ -62,8 +64,11 @@ def test_guest_standard_without_login_writes_nothing(api):
 
 
 def test_budget_fit_and_partial_scope(api):
-    over = api.post(URL, json={**HOME, "budget_won": 2_000_000}).json()
-    within = api.post(URL, json={**HOME, "budget_won": 2_060_000 + 10_000}).json()
+    # 예산 안 · 밖은 화면 금액(시장 단가 market.total)과 견줘요
+    shown = api.post(URL, json=HOME).json()["market"]["total"]
+    low = shown // 10_000 * 10_000  # 예산은 만 원 단위
+    over = api.post(URL, json={**HOME, "budget_won": low - 10_000}).json()
+    within = api.post(URL, json={**HOME, "budget_won": low + 10_000}).json()
     assert (over["budget_fit"], within["budget_fit"]) == ("over", "within")
     part = {**HOME, "scope": "partial", "spaces": ["living", "kitchen"], "faces": ["wall"]}
     p = api.post(URL, json=part)
@@ -159,3 +164,16 @@ def test_region_emds(api):
     for path in ("/regions/seoul/강남구", "/regions/nowhere/노원구"):  # 자료가 없는 구 · 없는 시도
         miss = api.get(path)
         assert miss.status_code == 404 and miss.json()["error"]["code"] == "not_found"
+
+
+def test_guest_market_matches_signed_in_market_quotes(api):
+    """손님 화면 금액(market)은 가입 뒤 market-quotes와 같은 시장 단가, 부분 공사는 공간 몫만큼 작아요"""
+    whole = api.post(URL, json=HOME).json()["market"]
+    assert [x["trade"] for x in whole["parts"]] == ["dobae"]
+    part = {**HOME, "scope": "partial", "spaces": ["living", "kitchen"], "faces": ["wall"]}
+    small = api.post(URL, json=part).json()["market"]
+    assert 0 < small["total"] < whole["total"]
+    signup(api)
+    pid = create(api, PROJECT_HOME).json()["id"]
+    mine = api.get(f"/v2/projects/{pid}/market-quotes").json()
+    assert mine["total"] == whole["total"]

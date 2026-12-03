@@ -13,17 +13,6 @@
 .cta { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 4px; }
 .cta .note { text-align: center; }
 
-/* 견본 줄 */
-.sampleBig { margin-top: 2px; }
-.rows { margin: 4px 0 0; padding: 0; list-style: none; }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 8px 0; border-bottom: 1px solid var(--mj-line); }
-.row:last-child { border-bottom: 0; }
-.rl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.rl b { font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); }
-.rl > span { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
-.rv { flex: none; font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); }
-.out .rl b, .out .rv { color: var(--mj-text-mute); font-weight: var(--mj-weight-semibold); }
-
 /* 진행 중 공사 띠(S5 A) */
 .stripWrap { min-width: 0; }
 .strip { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; border-radius: var(--mj-radius-group); background: var(--mj-surface-inverse); color: var(--mj-text-inverse); text-decoration: none; }
@@ -66,10 +55,6 @@
   .webBlock { display: block !important; }
   .foot { display: flex; }
   .webOnlyInline { display: inline !important; }
-  .rl > span.webOnlyInline { display: block !important; }
-  .row { min-height: 52px; }
-  .rl b { font-size: var(--mj-type-body); }
-  .rv { font-size: var(--mj-type-body); }
 }
 @media (min-width: 1024px) {
   .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px; }
@@ -81,8 +66,3 @@
   .flowList { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 16px; }
 }
 
-/* 홈 한 줄 입력(HomeAsk): 말하고 '인테리어 시작하기' → /start 재재 대화 */
-.ask { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--mj-line-control); border-radius: var(--mj-radius-group); background: var(--mj-surface); }
-.askLabel { font-weight: var(--mj-weight-semibold); }
-.askInput { width: 100%; min-height: 64px; padding: 10px 12px; border: 1px solid var(--mj-line); border-radius: 10px; background: var(--mj-surface); font: inherit; resize: vertical; }
-.askRow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }

@@ -2,37 +2,34 @@
 // 기간 답하기(V04 v_period 폰 · D14 d_period 웹) + 못 받아요 · 이유(V05 v_decline).
 // 업체가 갈 수 있는 기간(+ 빼는 날)과 '고객이 고르면 바로 확정'을 보내요 → POST /vendor/visits/{vid}/window(멱등 키).
 // 고객이 고를 수 있는 반나절 수는 계산 엔진이 세요: 고른 기간이 바뀌면 GET /vendor/visits/{vid}?start=&end=&excluded=의 open_count를 보여요(D14 '… 반나절 8칸').
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Main, PageHead } from "@/components/site/Frame";
-import { Badge } from "@/components/ui/Badge";
+import { Main } from "@/components/site/Frame";
 import { BottomBar } from "@/components/ui/BottomBar";
 import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
 import { Icon } from "@/components/ui/Icon";
-import { BigFigure } from "@/components/ui/Money";
 import { OptionRow, Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toast";
 import type { VendorVisitV3 } from "@/lib/api/vendor";
 import { call, errorText } from "@/lib/backend/client";
-import { dateSeoul, dueText, halfDayText, rangeText } from "@/lib/format";
-import { DECLINE_LABEL } from "@/lib/labels";
+import { dateSeoul, dateShort, dueText, rangeText, won } from "@/lib/format";
+import { DECLINE_LABEL, gradeLabel } from "@/lib/labels";
 import { MOCK } from "@/lib/mock/v3c/mode";
 import { enc, newKey, send } from "../send";
 import { AssistBox } from "../assist/AssistBox";
 import { parsePeriod } from "../assist/parse";
-import { LOC_NOTE } from "../text";
-import { Eyebrow, Group, PhoneOnly, Row, Rows, Small, TwoCol, WebOnly } from "../ui/parts";
+import { Small } from "../ui/parts";
 import { Switch } from "@/components/ui/Switch";
-import { FactsKV, factLine, occ, VisitPhotos, visitTitle } from "./facts";
+import { occ, visitTitle } from "./facts";
 import { PeriodCalendar, PeriodLegend, type Period } from "./PeriodCalendar";
+import { FlowCols } from "../flow/FlowCols";
 import s from "./visit.module.css";
 
-const INSTANT_DESC = "켜면 고객이 고른 반나절은 열어 둔 다른 요청 기간에서 바로 빠져요. 끄면 한 번 더 수락해요.";
 const HOLD = "말씀하신 기간을 넣지 못했어요. 달력에서 기간을 다시 눌러 주세요.";
-const PICK_NOTE = "고객이 7일 안에 고르지 않으면 이 기간이 풀려 다른 요청에 다시 열려요.";
 
-export function PeriodForm({ v, now, openDecline }: { v: VendorVisitV3; now: string; openDecline?: boolean }) {
+export function PeriodForm({ v, now, openDecline, embedded = false }: { v: VendorVisitV3; now: string; openDecline?: boolean; /** 요청 흐름 페이지 안에 끼울 때: 머리 · 정보 띠 · Main 없이 */ embedded?: boolean }) {
+  const Wrap = embedded ? Fragment : Main;
   const router = useRouter();
   const toast = useToast();
   const [p, setP] = useState<Period>({ start: v.window?.start ?? null, end: v.window?.end ?? null, excluded: v.window?.excluded ?? [] });
@@ -41,15 +38,14 @@ export function PeriodForm({ v, now, openDecline }: { v: VendorVisitV3; now: str
   const [busy, setBusy] = useState(false);
   const [idem] = useState(newKey);
   const [decline, setDecline] = useState(false);
+  const [assistOpen, setAssistOpen] = useState(false);
   // 도우미가 말한 기간을 넣지 못함. 달력에 남은 옛 기간으로 보내지 않게, 달력을 다시 누르기 전까지 보내기를 막아요
   const [hold, setHold] = useState<string | null>(null);
   // ?decline=1(알림 · 작업함에서 바로 '못 받아요')은 그린 뒤에 열어요(처음 그릴 때 연 창은 개발 모드 두 번 그리기에서 바로 닫혀요)
   useEffect(() => { if (openDecline) setDecline(true); }, [openDecline]);
   const ready = !!(p.start && p.end);
-  const sendLabel = ready ? `${rangeText(p.start!, p.end!)} 보내기` : "기간 보내기";
   const exText = p.excluded.length ? `${p.excluded.map((d) => `${Number(d.slice(8, 10))}일`).join(" · ")} 빼고` : null;
   const openCount = useOpenCount(v.id, p);
-  const countText = openCount != null ? `고객이 고를 수 있는 반나절 ${openCount}칸` : null;
 
   async function sendWindow() {
     if (busy) return;
@@ -86,89 +82,136 @@ export function PeriodForm({ v, now, openDecline }: { v: VendorVisitV3; now: str
     return `달력에 ${rangeText(got.start, got.end, { weekday: true })}${ex}로 표시했어요.${out} 맞으면 '보내기'를 직접 눌러 주세요. 달력을 눌러 고칠 수도 있어요.`;
   }
 
-  const sendBtn = (size: "lg" | "sm") => <Button size={size} onClick={sendWindow} busy={busy} aria-describedby={err ? "period-err" : undefined}>{busy ? "보내는 중" : sendLabel}</Button>;
+  const sendBtn = (size: "lg" | "md", block = false) => <Button size={size} block={block} onClick={sendWindow} busy={busy} aria-describedby={err ? "period-err" : undefined}>{busy ? "보내는 중" : "기간 보내기"}</Button>;
   const declineBtn = (size: "lg" | "sm") => <Button size={size} variant="secondary" onClick={() => setDecline(true)} disabled={busy}>못 받아요</Button>;
+  const facts: [string, string][] = [
+    ["현장", `${visitTitle(v)} · ${occ(v)}`],
+    ["고객이 원하는 실측 기간", v.wish_start && v.wish_end ? rangeText(v.wish_start, v.wish_end, { weekday: true }) : "—"],
+    ["공사 시작 희망", v.work_wish_on ? dateShort(v.work_wish_on) : "—"],
+    [v.grade ? `가견적 · ${gradeLabel(v.grade)}` : "가견적", v.estimate_total != null ? won(v.estimate_total) : "—"],
+  ];
+
+  const calendar = (
+    <PeriodCalendar
+      label="갈 수 있는 기간 고르기"
+      value={p}
+      onChange={(x) => { setP(x); setHold(null); setErr(null); }}
+      today={dateSeoul(now)}
+      wish={v.wish_start && v.wish_end ? { from: v.wish_start, to: v.wish_end } : null}
+      taken={v.taken}
+      month={p.start ?? v.wish_start}
+      wide
+      months={2}
+    />
+  );
+  const errEl = err ? <p id="period-err" className={s.err} role="alert"><Icon name="error" size={16} />{err}</p> : null;
+
+  // 요청 한 건 페이지(시안 11-30): [가운데 두 달 달력 · 재재 | 오른쪽 보낼 기간 · 바로 확정 · 보내기]
+  if (embedded) {
+    return (
+      <>
+        <FlowCols
+          step={2}
+          title="갈 수 있는 기간"
+          extra={<PeriodLegend />}
+          rightLabel="보낼 기간"
+          right={
+            <>
+              <div>
+                <span className={s.sideL}>보낼 기간</span>
+                <b className={`${s.sideBig} mj-num`}>{ready ? rangeText(p.start!, p.end!, { weekday: true }) : p.start ? `${dateShort(p.start)} ~ 끝날을 눌러요` : "시작 날을 눌러요"}</b>
+              </div>
+              <dl className={s.sideRows}>
+                <div><dt>고객이 고를 수 있는 날</dt><dd className="mj-num">{openCount != null ? `반나절 ${openCount}개` : "—"}</dd></div>
+                <div><dt>빠지는 날</dt><dd className={`${exText ? s.warnV : ""} mj-num`}>{exText ?? "없어요"}</dd></div>
+              </dl>
+              <Switch label="고객이 고르면 바로 확정" checked={instant} onChange={setInstant} />
+              <div className={s.sideFoot}>
+                {v.reply_due_at ? <p className={s.dueLine}><span>답하는 마감</span><b className="mj-num">{dueText(v.reply_due_at, { now, relative: true })}</b></p> : null}
+                {sendBtn("md", true)}
+                <button type="button" className={s.noBtn} onClick={() => setDecline(true)} disabled={busy}>이 기간엔 못 받아요</button>
+              </div>
+            </>
+          }
+        >
+          <section className={s.pcard} aria-label="갈 수 있는 기간 달력">
+            {calendar}
+            {errEl}
+          </section>
+          <div className={s.jjBar}>
+            <AssistBox hint="말로 적으면 달력에 표시해요." examples={["12/28부터 1/8까지, 1/1은 안 돼요"]} onText={assist} />
+          </div>
+        </FlowCols>
+        <div className={s.phoneBar}>
+          <BottomBar summary={ready ? { label: exText ?? "빼는 날 없음", value: openCount != null ? `고객이 고를 반나절 ${openCount}칸` : rangeText(p.start!, p.end!, { weekday: true }) } : undefined}>{declineBtn("lg")}{sendBtn("lg")}</BottomBar>
+        </div>
+        <DeclineSheet open={decline} onClose={() => setDecline(false)} visitId={v.id} />
+      </>
+    );
+  }
 
   return (
     <>
-      <Main>
-        <PageHead
-          title="기간 답하기"
-          crumbs={[{ label: "작업함", href: "/vendor" }, { label: visitTitle(v) }]}
-          desc={v.reply_due_at ? `${dueText(v.reply_due_at, { now })} 답해요` : undefined}
-        />
-        <TwoCol
-          sideLabel="보낼 기간"
-          sideWebOnly
-          main={
-            <>
-              <WebOnly>
-                <Group>
-                  <div className={s.titleRow}><h2 className={s.vt}>{visitTitle(v)} · {occ(v)}</h2><Badge tone="now">새 실측 요청</Badge></div>
-                  <FactsKV v={v} />
-                  <Small>{LOC_NOTE}</Small>
-                  <VisitPhotos v={v} />
-                </Group>
-              </WebOnly>
-              <Group>
-                <PhoneOnly>
-                  <Eyebrow>{factLine(v)}</Eyebrow>
-                  <Small>{LOC_NOTE}</Small>
-                </PhoneOnly>
-                <AssistBox hint="되는 기간과 안 되는 날을 말로 적으면 달력에 표시해요." examples={["12/2부터 12/5까지 돼요, 12/4는 안 돼요"]} onText={assist} />
-                <h2 className={s.calT}>갈 수 있는 기간</h2>
-                <PeriodLegend />
-                <PeriodCalendar
-                  label="갈 수 있는 기간 고르기"
-                  value={p}
-                  onChange={(x) => { setP(x); setHold(null); setErr(null); }}
-                  today={dateSeoul(now)}
-                  wish={v.wish_start && v.wish_end ? { from: v.wish_start, to: v.wish_end } : null}
-                  taken={v.taken}
-                  month={p.start ?? v.wish_start}
-                  wide
-                />
-                <Small>시작 · 끝을 누르고, 안 되는 날은 한 번 더 눌러요.</Small>
-                {err ? <p id="period-err" className={s.err} role="alert"><Icon name="error" size={16} />{err}</p> : null}
-              </Group>
-              <PhoneOnly>
-                <Group>
-                  <Switch label="고객이 고르면 바로 확정" desc={INSTANT_DESC} checked={instant} onChange={setInstant} />
-                  <Small>{PICK_NOTE}</Small>
-                </Group>
-              </PhoneOnly>
-            </>
-          }
-          side={
-            <Group>
-              <Eyebrow>보낼 기간</Eyebrow>
-              <BigFigure size="mid" caption={[exText ?? (ready ? "빼는 날 없음" : null), countText].filter(Boolean).join(" · ") || undefined}>{ready ? rangeText(p.start!, p.end!, { weekday: true }) : "기간을 골라 주세요"}</BigFigure>
-              <Switch label="고객이 고르면 바로 확정" desc={INSTANT_DESC} checked={instant} onChange={setInstant} />
-              <Small>{PICK_NOTE}</Small>
-              <div className={s.acts}>{declineBtn("sm")}{sendBtn("sm")}</div>
-              <hr className={s.sep} />
-              <Eyebrow>이미 잡힌 실측</Eyebrow>
-              {v.taken.length ? (
-                <Rows label="이미 잡힌 실측">
-                  {v.taken.map((t) => (
-                    <Row
-                      key={`${t.visit_id}-${t.day}-${t.half}-${t.seat}`}
-                      label={halfDayText(t.day, t.half)}
-                      sub={t.kind === "hold" ? `${t.area_label} · 잡아 둠${t.hold_until ? ` · ${dueText(t.hold_until, { now })} 답해요` : ""}` : t.area_label}
-                      value={<Badge tone={t.kind === "hold" ? "wait" : "ok"}>{t.kind === "hold" ? "수락할 차례" : "확정"}</Badge>}
-                      href={t.kind === "hold" ? `/vendor/requests/${enc(t.visit_id)}` : undefined}
-                    />
-                  ))}
-                </Rows>
-              ) : <Small>아직 잡힌 실측이 없어요.</Small>}
-              {/* CF-75: 색만으로 가리키지 않아요 */}
-              <Small>{"'잡힘' 반나절은 고객이 고를 수 없어요."}</Small>
-            </Group>
-          }
-        />
-      </Main>
+      <Wrap>
+        {embedded ? null : (
+          <>
+        <nav className={s.crumbs} aria-label="이동 경로">
+          <a href="/vendor">작업함</a><span aria-hidden="true">›</span><b>{visitTitle(v)}</b>
+        </nav>
+        <div className={s.headRow}>
+          <h1 className={s.pageT}>실측 기간 답하기</h1>
+          {v.reply_due_at ? <span className={`${s.dueB} mj-num`}>{dueText(v.reply_due_at, { now, relative: true })} 답해요</span> : null}
+        </div>
+        <dl className={s.strip}>
+          {facts.map(([k, val]) => <div key={k}><dt>{k}</dt><dd className="mj-num">{val}</dd></div>)}
+        </dl>
+          </>
+        )}
+
+        <div className={s.pgrid}>
+          <section className={s.pcard} aria-labelledby="period-cal">
+            <div className={s.calHead}>
+              <h2 id="period-cal" className={s.calT}>갈 수 있는 기간</h2>
+              <PeriodLegend />
+            </div>
+            <PeriodCalendar
+              label="갈 수 있는 기간 고르기"
+              value={p}
+              onChange={(x) => { setP(x); setHold(null); setErr(null); }}
+              today={dateSeoul(now)}
+              wish={v.wish_start && v.wish_end ? { from: v.wish_start, to: v.wish_end } : null}
+              taken={v.taken}
+              month={p.start ?? v.wish_start}
+              wide
+              months={2}
+            />
+            {err ? <p id="period-err" className={s.err} role="alert"><Icon name="error" size={16} />{err}</p> : null}
+          </section>
+
+          <div className={s.pside}>
+            <section className={s.pcard} aria-labelledby="period-send">
+              <span id="period-send" className={s.sideL}>보낼 기간</span>
+              <b className={`${s.sideBig} mj-num`}>{ready ? rangeText(p.start!, p.end!, { weekday: true }) : p.start ? `${dateShort(p.start)} ~ 끝날을 눌러요` : "시작 날을 눌러요"}</b>
+              <dl className={s.sideRows}>
+                <div><dt>고객이 고를 수 있는 날</dt><dd className="mj-num">{openCount != null ? `반나절 ${openCount}개` : "—"}</dd></div>
+                <div><dt>빠지는 날</dt><dd className={`${exText ? s.warnV : ""} mj-num`}>{exText ?? "없어요"}</dd></div>
+              </dl>
+              <Switch label="고객이 고르면 바로 확정" checked={instant} onChange={setInstant} />
+              {sendBtn("md", true)}
+              <button type="button" className={s.noBtn} onClick={() => setDecline(true)} disabled={busy}>이 기간엔 못 받아요</button>
+            </section>
+            <div className={s.jjBox}>
+              <button type="button" className={s.jjBtn} aria-expanded={assistOpen} onClick={() => setAssistOpen((o) => !o)}>
+                <span className={s.jjTag}>재재</span>말로 적어 달력에 표시<Icon name={assistOpen ? "chevron-up" : "chevron-down"} size={16} />
+              </button>
+              {assistOpen ? <AssistBox hint="말로 적으면 달력에 표시해요." examples={["12/28부터 1/8까지, 1/1은 안 돼요"]} onText={assist} /> : null}
+            </div>
+          </div>
+        </div>
+      </Wrap>
       <div className={s.phoneBar}>
-        <BottomBar>{declineBtn("lg")}{sendBtn("lg")}</BottomBar>
+        {/* 폰은 고른 기간의 빼는 날 · 열리는 반나절 수를 띠 위 한 줄로 보여요 */}
+        <BottomBar summary={ready ? { label: exText ?? "빼는 날 없음", value: openCount != null ? `고객이 고를 반나절 ${openCount}칸` : rangeText(p.start!, p.end!, { weekday: true }) } : undefined}>{declineBtn("lg")}{sendBtn("lg")}</BottomBar>
       </div>
       <DeclineSheet open={decline} onClose={() => setDecline(false)} visitId={v.id} />
     </>

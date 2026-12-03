@@ -81,7 +81,9 @@ def test_partial_mokgong_saves_rooms_and_matches_guest(api):
     mok = next(t for t in st["trades"] if t["trade"] == "mokgong")
     assert next(ln for ln in mok["lines"] if ln["key"] == "door")["qty"] == "2.0"
     assert st["mokgong_scope"] == "partial"
-    assert api.get(f"/v2/projects/{p['id']}/market-quote").json() is None
+    assert (
+        api.get(f"/v2/projects/{p['id']}/market-quote").json() is not None
+    )  # 부분 목공도 시장 단가
     g = api.post("/guest/standard", json={**home, "start_date": None}).json()
     assert g["parts"][0]["total"] == mok["total"]
     # 고치기에서 전체로 바꾸면 목공 공간 연결이 없어져요

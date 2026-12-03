@@ -13,6 +13,7 @@ import { useStream } from "@/lib/backend/stream";
 import { MOCK_V3B } from "@/lib/mock/v3b/mode";
 import { send, upload } from "@/lib/mock/v3b/client";
 import { Button } from "@/components/ui/Button";
+import { Avatar } from "@/components/project/Kit";
 import { gwaWa, slotText } from "@/components/visit/text";
 import { ChangeSheet } from "./ChangeSheet";
 import { Composer } from "./Composer";
@@ -185,7 +186,17 @@ export function Conversation({ role, thread, visit, visitLabel, initial, today }
   const bandText = role === "vendor" ? [visitLine, visit?.areaLabel ?? thread.area_label].filter(Boolean).join(" · ") : visitLine;
 
   return (
-    <section className={s.conv} aria-label={`${gwaWa(thread.title)}의 채팅`}>
+    <section className={role === "vendor" ? `${s.conv} ${s.vConv}` : s.conv} aria-label={`${gwaWa(thread.title)}의 채팅`}>
+      {role === "vendor" ? (
+        <div className={`${s.band} ${s.vHead}`}>
+          <Avatar name={thread.title} small />
+          <p className={s.vHeadT}>
+            <b>{thread.title}</b>
+            <span className="mj-num">{visit?.areaLabel ?? thread.area_label ?? ""}</span>
+          </p>
+          <div className={s.bandMenu}><MoreMenu thread={thread} visit={visit} role={role} /></div>
+        </div>
+      ) : (
       <div className={s.band}>
         <p className={`${s.bandText} mj-num`}>
           <span className={s.bandWho}>{thread.title}{bandText ? " · " : ""}</span>
@@ -198,18 +209,15 @@ export function Conversation({ role, thread, visit, visitLabel, initial, today }
           {role === "customer" && quote ? <Button variant="text" arrow href={quote}>견적서 보기</Button> : null}
           {/* 폰은 견적서 보기가 있으면 그것 하나만(C62), 웹은 둘 다(D05). 공사 보기는 ⋯ 메뉴에도 있어요 */}
           {role === "customer" && project && after ? <Button variant="text" arrow href={project} className={quote ? s.webAct : undefined}>공사 보기</Button> : null}
-          {role === "vendor" && thread.visit_id ? <Button variant="text" arrow href={`/vendor/requests/${enc(thread.visit_id)}`}>요청 보기</Button> : null}
-          {role === "vendor" && project ? <Button variant="text" arrow href={project}>공사 보기</Button> : null}
           <div className={s.bandMenu}><MoreMenu thread={thread} visit={visit} role={role} /></div>
         </div>
       </div>
+      )}
 
-      {/* 2026-11-25 회의: 연락처 공개 기능 대신 안내 두 줄. 채팅은 실측 요청 때 열려요 */}
-      <p className={s.guide}>
-        {role === "customer"
-          ? "견적서는 믿집에 올려야 비교 · 리뷰가 돼요. 연락처는 실측을 맡길 업체에만 알려 주세요."
-          : "연락처는 실측 날짜가 정해진 뒤 부탁해 주세요. 견적서는 믿집에 올려야 고객이 비교할 수 있어요."}
-      </p>
+      {/* 2026-11-25 회의: 연락처 공개 기능 대신 안내(고객 화면). 업체 화면은 안내 문구를 두지 않아요(2026-11-29) */}
+      {role === "customer" ? (
+        <p className={s.guide}>견적서는 믿집에 올려야 비교 · 리뷰가 돼요. 연락처는 실측을 맡길 업체에만 알려 주세요.</p>
+      ) : null}
       <div ref={listRef} className={s.msgs} role="log" aria-label="대화 글">
         <MessageList
           messages={msgs}
@@ -227,7 +235,7 @@ export function Conversation({ role, thread, visit, visitLabel, initial, today }
       </div>
 
       {writable ? (
-        <Composer onSend={sendText} onPhoto={sendPhoto} scheduleHref={scheduleHref} quick={quick} />
+        <Composer onSend={sendText} onPhoto={sendPhoto} scheduleHref={scheduleHref} quick={quick} vendor={role === "vendor"} />
       ) : (
         <div className={s.ro}>
           <p>{readOnlyText(role, thread.ro_reason, thread.blocked)}</p>

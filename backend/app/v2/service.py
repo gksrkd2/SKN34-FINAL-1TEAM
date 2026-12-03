@@ -183,7 +183,11 @@ async def market_for(s: AsyncSession, user: User, project_id: uuid.UUID) -> v2.V
 
 async def market_parts_for(s: AsyncSession, user: User, project_id: uuid.UUID) -> v2.V2MqPartsOut:
     """공정마다 따로 계산한 표준견적서와 그 합계(공정 탭). 합계는 공종별 금액을 합친 값이에요."""
-    rows = await quote_service.market_parts_for(s, user, project_id)
+    return parts_out(await quote_service.market_parts_for(s, user, project_id))
+
+
+def parts_out(rows: list) -> v2.V2MqPartsOut:
+    """공정별 시장 단가 견적 (공정, 견적, 면적 설명) → 응답. 합계는 공정별 금액을 합친 값이에요"""
     parts = [
         v2.V2MqPartOut(
             trade=trade,

@@ -128,7 +128,7 @@ def fix_plan(
 ) -> Plan:
     """공정을 순서대로 놓는다. fixed에 있는 공정은 그 날짜(업체가 낸 · 고객이 수락한 날짜)에 두고,
     없는 공정은 앞 공정이 끝난 다음 일하는 날(첫 공정이면 start)부터 계산한 기간만큼 놓는다.
-    단계는 그 공정의 일하는 날에 반나절 비율로 나눠 놓는다. 건조 · 청소는 도배 · 마지막 작업 뒤."""
+    단계는 그 공정의 일하는 날에 반나절 비율로 나눠 놓는다. 건조 · 청소는 마지막 작업 뒤(건조는 도배가 있을 때만)."""
     if not trades:
         raise ValueError("공정이 하나 이상 있어야 해요")
     seen_prep = False
@@ -154,8 +154,8 @@ def fix_plan(
         cursor = days[-1] + timedelta(days=1)
     work_end = max(b.end for b in blocks)
     dobae = next((b for b in blocks if b.trade == "dobae"), None)
-    if dobae is not None:
-        dry_start = dobae.end + timedelta(days=1)
+    if dobae is not None:  # 도배 뒤에 바닥이 있으면 바닥까지 끝난 다음 날부터 말린다
+        dry_start = work_end + timedelta(days=1)
         dry_end = dry_start + timedelta(days=DRY_DAYS - 1)
         blocks.append(Block(None, "dry", "자연 건조", dry_start, dry_end, DRY_DAYS, None))
         for i in range(DRY_DAYS):

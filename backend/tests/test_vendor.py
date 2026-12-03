@@ -29,7 +29,7 @@ def test_signup_checks_input_and_license(api):
     short = vendor_signup(api, password="short")
     assert short.status_code == 422 and short.json()["error"]["fields"][0]["loc"] == ["password"]
     assert vendor_signup(api, license=("a.txt", b"not a license")).status_code == 415
-    for bad in ({"biz_no": "12345"}, {"trades": ["floor"]}, {"biz_name": "  "}, {"phone": "02-1"}):
+    for bad in ({"biz_no": "12345"}, {"trades": ["bath"]}, {"biz_name": "  "}, {"phone": "02-1"}):
         assert vendor_signup(api, **bad).status_code == 422, bad
     region = vendor_signup(api, areas=["seoul/없는구"])
     assert region.status_code == 422 and region.json()["error"]["code"] == "region"

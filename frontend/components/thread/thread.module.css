@@ -110,14 +110,14 @@
   }
   .shellOne { grid-template-columns: minmax(0, 1fr); }
   .webList { display: flex; flex-direction: column; min-height: 0; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); overflow: hidden; }
-  .webList .listWrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 10px; scrollbar-width: thin; }
+  .webList .listWrap { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 10px; scrollbar-width: thin; }
   .col { min-height: 0; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); overflow: hidden; }
   .main { flex: 1 1 auto; min-height: 0; }
   .phoneList { display: none; }
   .pick { display: grid; place-items: center; flex: 1 1 auto; color: var(--mj-text-mute); font-size: var(--mj-type-label); }
   .conv { flex: 1 1 auto; min-height: 0; }
   .band { position: static; padding: 6px 16px; }
-  .msgs { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 12px 20px 16px; }
+  .msgs { position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 12px 20px 16px; }
   .composer { position: static; padding: 8px 12px 12px; }
   .ro { padding: 14px 16px; }
 }
@@ -127,3 +127,62 @@
 @media (min-width: 1024px) { .webAct { display: inline-flex !important; } }
 /* 채팅 위 안내 한 줄(2026-11-25 회의: 연락처 · 플랫폼 밖 거래) */
 .guide { margin: 0; padding: 8px 16px; font-size: var(--mj-type-caption); color: var(--mj-text-mute); background: var(--mj-bg); border-bottom: 1px solid var(--mj-line-soft); }
+
+/* ── 업체 채팅 시안(2026-11-29): 목록 찾기 · 거르기, 업체 대화 머리, 오른쪽 '이 일' 카드 ── */
+.listTools { display: none; }
+.side { display: none; }
+.noHit { margin: 0; padding: 24px 8px; text-align: center; color: var(--mj-text-mute); font-size: var(--mj-type-label); }
+.vHead { display: flex; align-items: center; gap: 10px; }
+.vHeadT { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; margin: 0; }
+.vHeadT b { font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.vHeadT span { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+@media (min-width: 1024px) {
+  .listTools { display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 6px; border-bottom: 1px solid var(--mj-line-soft); }
+  .search input { width: 100%; min-height: 38px; padding: 0 12px; border: 0; border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); color: var(--mj-text); font: inherit; font-size: var(--mj-type-label); }
+  .search input:focus { outline: 2px solid var(--mj-primary); outline-offset: 0; }
+  .filters { display: flex; gap: 6px; }
+  .filter { min-height: 32px; padding: 0 12px; border: 1px solid var(--mj-line); border-radius: var(--mj-radius-pill); background: var(--mj-surface); color: var(--mj-text-sub); font: inherit; font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); cursor: pointer; }
+  .filter[aria-pressed="true"] { border-color: var(--mj-text); background: var(--mj-text); color: var(--mj-surface); }
+  .webList .item { min-height: 56px; padding: 8px 6px; gap: 10px; }
+  .webList .itemTitle { font-size: var(--mj-type-label); }
+  /* 대화 + 이 일 카드: 가운데 · 오른쪽 따로 카드 */
+  .col:has(.split) { background: transparent; box-shadow: none; overflow: visible; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; height: 100%; min-height: 0; }
+  .split > .conv { min-height: 0; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); overflow: hidden; }
+  .side { display: block; min-height: 0; overflow-y: auto; }
+  .sideCard { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); }
+  .sideTag { align-self: flex-start; display: inline-flex; align-items: center; min-height: 24px; padding: 0 10px; border-radius: 6px; font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); background: var(--mj-primary-weak); color: var(--mj-primary); }
+  .t_wait { background: var(--mj-badge-wait-bg); color: var(--mj-badge-wait-fg); }
+  .t_ok { background: var(--mj-badge-ok-bg); color: var(--mj-badge-ok-fg); }
+  .t_done { background: var(--mj-surface-sub); color: var(--mj-text-sub); }
+  .t_late { background: var(--mj-danger-weak); color: var(--mj-danger); }
+  .sideT { margin: 0; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+  .sideRows { margin: 0; border-top: 1px solid var(--mj-line-soft); }
+  .sideRows div { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--mj-line-soft); font-size: var(--mj-type-caption); }
+  .sideRows dt { color: var(--mj-text-mute); }
+  .sideRows dd { margin: 0; color: var(--mj-text); font-weight: var(--mj-weight-semibold); text-align: right; }
+  .sideBtn { display: flex; align-items: center; justify-content: center; min-height: 40px; border-radius: var(--mj-radius-btn); background: var(--mj-surface-sub); color: var(--mj-text); font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); text-decoration: none; }
+  .sideBtn:hover { background: var(--mj-fill); }
+}
+@media (min-width: 1024px) {
+  .shell { grid-template-rows: minmax(0, 1fr); }
+  .col:has(.split) { min-height: 0; display: flex; flex-direction: column; }
+  .col:has(.split) > .main { min-height: 0; }
+}
+
+/* 업체 대화(시안): 옅은 회색 바탕 · 흰 말풍선, 취소 카드, 한 상자 입력칸 */
+.vConv .msgs { background: var(--mj-surface-sub); }
+.vConv .bub { background: var(--mj-surface); box-shadow: inset 0 0 0 1px var(--mj-line-soft); }
+.vConv .me .bub { background: var(--mj-primary); box-shadow: none; }
+.vConv .sys { background: var(--mj-surface); box-shadow: inset 0 0 0 1px var(--mj-line-soft); }
+.alertCard { align-self: center; display: flex; align-items: center; gap: 10px; min-width: min(260px, 90%); margin: 6px 0; padding: 10px 14px; border-radius: var(--mj-radius-card); background: var(--mj-surface); box-shadow: inset 0 0 0 1px var(--mj-line-soft); }
+.alertIc { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--mj-danger-weak); color: var(--mj-danger); }
+.alertTx { display: flex; flex-direction: column; gap: 1px; }
+.alertTx b { font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.alertTx time { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.vComp .inputRow { align-items: center; gap: 4px; padding: 4px 4px 4px 6px; border: 1px solid var(--mj-line-control); border-radius: var(--mj-radius-field); background: var(--mj-surface); }
+.vComp .inputRow:focus-within { border-color: var(--mj-primary); }
+.vComp .input { border: 0; border-radius: 0; background: transparent; padding: 8px 6px; }
+.vComp .input:focus { outline: none; }
+.attach { flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: var(--mj-radius-btn); background: transparent; color: var(--mj-text-sub); cursor: pointer; }
+.attach:hover { background: var(--mj-surface-sub); }

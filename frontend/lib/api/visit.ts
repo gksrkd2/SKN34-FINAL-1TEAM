@@ -9,7 +9,7 @@ import { mockStep } from "@/lib/mock/v3b/server";
 import { MOCK_PROJECT, mockBoard, mockDraft, mockPick } from "@/lib/mock/v3b/story";
 import { getMyProject } from "./project";
 
-export type VisitTrade = "dobae" | "mokgong";
+export type VisitTrade = "dobae" | "mokgong" | "floor" | "tile";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const seg = encodeURIComponent;
 

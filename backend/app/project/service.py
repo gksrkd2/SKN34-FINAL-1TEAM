@@ -32,6 +32,7 @@ from app.project.models import (
 from app.project.schemas import (
     DobaeOut,
     EmdOut,
+    FloorOut,
     HomeInfoIn,
     HomeInfoOut,
     MokgongOut,
@@ -45,6 +46,7 @@ from app.project.schemas import (
     SiteOut,
     SizeIn,
     SpaceOut,
+    TileOut,
     TradesOut,
     WhenIn,
     check_home,
@@ -126,28 +128,32 @@ def _fill_home(p: Project, data: HomeInfoIn) -> None:
     p.occupied = data.occupied
     p.budget = None
     p.budget_won = data.budget_won
+    p.title = data.title
 
 
 async def _write_home_parts(s: AsyncSession, p: Project, data: HomeInfoIn) -> None:
     """도배 공정 한 줄(범위 · 면 · 벽지) + 부분 공사면 고른 공간(종류)과 공정 × 공간 연결.
-    목공 할 곳을 골랐으면 목공 공정 한 줄(#193). 부분 목공이면 목공 × 공간 연결도 둔다(공간 행은 공정끼리 같이 씀)."""
+    목공 할 곳을 골랐으면 목공 공정 한 줄(#193). 부분 목공이면 목공 × 공간 연결도 둔다(공간 행은 공정끼리 같이 씀).
+    마루 자재를 골랐으면 마루 공정 한 줄(자재 하나만), 타일 할 곳을 골랐으면 타일 공정 한 줄을 더한다."""
     kind_id: dict[str, uuid.UUID] = {}
-    for i, kind in enumerate(dict.fromkeys([*data.spaces, *data.mokgong_spaces])):
+    dobae_spaces = data.spaces if data.dobae else []  # 도배를 안 하면 도배 공간은 쓰지 않아요(12/1)
+    for i, kind in enumerate(dict.fromkeys([*dobae_spaces, *data.mokgong_spaces])):
         row = ProjectSpace(project_id=p.id, name=SPACE_NAMES[kind], sort=i, kind=kind)
         s.add(row)
         await s.flush()
         kind_id[kind] = row.id
-    ids = [kind_id[k] for k in data.spaces]
-    s.add(
-        ProjectTrade(
-            project_id=p.id,
-            trade=data.trade,
-            items=[],
-            grade=data.grade,
-            scope=data.scope,
-            faces=[f for f in FACES if f in data.faces],
+    ids = [kind_id[k] for k in dobae_spaces]
+    if data.dobae:
+        s.add(
+            ProjectTrade(
+                project_id=p.id,
+                trade=data.trade,
+                items=[],
+                grade=data.grade,
+                scope=data.scope,
+                faces=[f for f in FACES if f in data.faces],
+            )
         )
-    )
     if data.mokgong:
         s.add(
             ProjectTrade(
@@ -157,8 +163,13 @@ async def _write_home_parts(s: AsyncSession, p: Project, data: HomeInfoIn) -> No
                 scope=data.mokgong_scope,
             )
         )
+    if data.floor:
+        s.add(ProjectTrade(project_id=p.id, trade="floor", items=[data.floor]))
+    if data.tile:
+        s.add(ProjectTrade(project_id=p.id, trade="tile", items=list(data.tile)))
     await s.flush()
-    s.add_all([ProjectTradeSpace(project_id=p.id, trade=data.trade, space_id=i) for i in ids])
+    if data.dobae:
+        s.add_all([ProjectTradeSpace(project_id=p.id, trade=data.trade, space_id=i) for i in ids])
     if data.mokgong:
         s.add_all(
             [
@@ -176,6 +187,10 @@ async def _write_parts(s: AsyncSession, p: Project, data: ProjectCreate) -> None
         await s.flush()
         space_id[sp.key] = row.id
 
+    if data.trades.floor:
+        s.add(ProjectTrade(project_id=p.id, trade="floor", items=[data.trades.floor.kind]))
+    if data.trades.tile:
+        s.add(ProjectTrade(project_id=p.id, trade="tile", items=list(data.trades.tile.items)))
     for trade, t in (("dobae", data.trades.dobae), ("mokgong", data.trades.mokgong)):
         if t is None:
             continue
@@ -337,16 +352,18 @@ def _home(p: Project, spaces: list, trades: list, links: list) -> HomeInfoOut | 
     """v3 기본 정보(넣은 그대로). v3 몸통으로 만든 공사만(source guest · member), v2 공사는 None.
     동은 비어 있을 수 있다(지금 화면은 시 · 군 · 구까지만 받는다)."""
     t = next((t for t in trades if t.trade == "dobae"), None)
-    if p.source == "v2" or t is None or p.area_m2 is None or p.area_basis is None:
+    # 도배 없이 만든 v3 공사(12/1)도 기본 정보를 돌려줘요. 공정이 하나도 없으면 비워요
+    if p.source == "v2" or not trades or p.area_m2 is None or p.area_basis is None:
         return None
     linked = {link.space_id for link in links if link.trade == "dobae"}
     mok_linked = {link.space_id for link in links if link.trade == "mokgong"}
     mok = next((x for x in trades if x.trade == "mokgong"), None)
     return HomeInfoOut(
-        trade=t.trade,
-        scope=t.scope,
+        trade="dobae",
+        dobae=t is not None,
+        scope=t.scope if t else "full",
         spaces=[sp.kind for sp in spaces if sp.kind and sp.id in linked],
-        faces=list(t.faces),
+        faces=list(t.faces) if t else ["wall", "ceiling"],
         housing=p.house_type,
         sido=p.sido,
         sgg=p.sgg,
@@ -354,12 +371,15 @@ def _home(p: Project, spaces: list, trades: list, links: list) -> HomeInfoOut | 
         area_m2=p.area_m2,
         area_basis=p.area_basis,
         occupied=p.occupied,
-        grade=t.grade,
+        grade=t.grade if t else None,
         budget_won=p.budget_won,
         start_date=p.start_date,
         mokgong=list(mok.items) if mok else [],
         mokgong_scope=mok.scope if mok else "full",
         mokgong_spaces=[sp.kind for sp in spaces if sp.kind and sp.id in mok_linked],
+        floor=next((x.items[0] for x in trades if x.trade == "floor" and x.items), None),
+        tile=next((list(x.items) for x in trades if x.trade == "tile"), []),
+        title=p.title,
     )
 
 
@@ -370,6 +390,10 @@ async def _out(s: AsyncSession, p: Project) -> ProjectOut:
         ids = [link.space_id for link in links if link.trade == t.trade]
         if t.trade == "dobae":
             tr.dobae = DobaeOut(spaces=ids, grade=t.grade)
+        elif t.trade == "floor":
+            tr.floor = FloorOut(kind=t.items[0])
+        elif t.trade == "tile":
+            tr.tile = TileOut(items=list(t.items))
         else:
             tr.mokgong = MokgongOut(spaces=ids, items=list(t.items), scope=t.scope)
     return ProjectOut(
@@ -435,6 +459,7 @@ async def list_mine(s: AsyncSession, user: User) -> list[ProjectListItem]:
             size=_size(p),
             trades=sorted(trades[p.id]),
             created_at=p.created_at,
+            title=p.title,
         )
         for p in rows
     ]

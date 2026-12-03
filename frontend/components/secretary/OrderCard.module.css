@@ -1,0 +1,27 @@
+/* 공사 순서 막대 카드(12/2 시안 08). 색 · 글자는 토큰만 */
+.card { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding: 14px; border-radius: var(--mj-radius-card); background: var(--mj-surface); box-shadow: var(--mj-group-edge); min-width: 0; }
+.head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; margin: 0; }
+.head small { color: var(--mj-text-mute); font-size: var(--mj-type-caption); }
+.grid { display: flex; flex-direction: column; min-width: 0; }
+.row { display: grid; grid-template-columns: minmax(84px, 1.1fr) minmax(0, 2fr) 7.5em; grid-template-areas: "name axis amt"; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--mj-line-soft); }
+.row > :nth-child(1) { grid-area: name; }
+.row > :nth-child(2) { grid-area: axis; }
+.row > :nth-child(3) { grid-area: amt; }
+/* 폰: 이름 · 금액 한 줄, 막대는 그 아래 전체 폭(일 칸이 점이 되지 않게) */
+@media (max-width: 479px) {
+  .row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name amt" "axis axis"; gap: 6px 10px; }
+}
+.row:first-child { border-top: 0; padding-bottom: 2px; color: var(--mj-text-mute); font-size: var(--mj-type-caption); }
+.name { display: flex; flex-direction: column; min-width: 0; font-size: var(--mj-type-label); }
+.name small { color: var(--mj-text-mute); font-size: var(--mj-type-caption); }
+.axis { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 2px; align-items: center; min-width: 0; }
+.axis i { font-style: normal; text-align: center; }
+.bar { display: block; height: 14px; border-radius: var(--mj-radius-pill); }
+.mok { background: var(--mj-gray-800); }
+.tile { background: var(--mj-blue-300); }
+.floor { background: var(--mj-primary); }
+.dobae { background: var(--mj-gray-400); }
+.none { grid-column: 1 / -1; color: var(--mj-text-mute); font-size: var(--mj-type-caption); }
+.amt { text-align: right; font-size: var(--mj-type-label); white-space: nowrap; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; margin: 0; color: var(--mj-text-mute); font-size: var(--mj-type-caption); }
+.link { min-height: var(--mj-hit-min); padding: 0; border: 0; background: none; color: var(--mj-link); font: inherit; font-weight: var(--mj-weight-semibold); cursor: pointer; }

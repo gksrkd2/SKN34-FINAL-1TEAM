@@ -75,6 +75,16 @@ class StandardFacts(BaseModel):
     basis: Literal["market", "public"] = "public"
 
 
+class FloorQuoteFact(BaseModel):
+    """바닥재 하나로 집 전체를 깔 때의 시장 단가 견적(강마루 · 장판 두께 셋). 계산 엔진 값 그대로."""
+
+    key: str  # kang · sheet22 · sheet32 · sheet50
+    name: str
+    total: int  # 부가세 포함
+    note: str = ""
+    lines: list[StandardLineFact] = []
+
+
 class PlanBlockFact(BaseModel):
     trade: TradeCode
     ko: str
@@ -144,6 +154,7 @@ class ProjectFacts(BaseModel):
     plan: PlanFacts | None = None
     visit_draft: VisitDraftFacts | None = None
     estimates: list[EstimateFacts] = []
+    floor: list[FloorQuoteFact] = []  # 바닥 참고 금액(면적을 알 때)
     brief: dict[str, str] = {}  # 지금까지 모은 조건(도배 · 목공 브리프 칸)
 
 

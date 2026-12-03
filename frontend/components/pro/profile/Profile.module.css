@@ -23,3 +23,41 @@
 .ll b { font-size: var(--mj-type-body); font-weight: var(--mj-weight-semibold); }
 .ll > span { font-size: var(--mj-type-label); color: var(--mj-text-sub); }
 .open { display: inline-flex; align-items: center; gap: 2px; min-height: var(--mj-hit-min); font-size: var(--mj-type-label); color: var(--mj-link); text-decoration: none; }
+
+/* ── 업체 정보 · 기본(시안 2026-11-29): 머리 + 3단 카드, 웹 한 화면. 폰은 쌓고 저장은 아래 띠 ── */
+.head { display: flex; flex-direction: column; gap: 8px; }
+.title { margin: 0; font-size: var(--mj-type-title); font-weight: var(--mj-weight-heavy); color: var(--mj-text); }
+.headAct { display: none; }
+.grid { display: flex; flex-direction: column; gap: 12px; }
+.col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); min-width: 0; }
+.cardT { margin: 0; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.lab { display: flex; flex-direction: column; gap: 6px; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); color: var(--mj-text); }
+.labT { display: block; margin-bottom: 6px; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); color: var(--mj-text); }
+.area { width: 100%; min-height: 76px; padding: 10px 12px; border: 1px solid var(--mj-line-control); border-radius: var(--mj-radius-field); background: var(--mj-field-bg); color: var(--mj-text); font: inherit; font-size: var(--mj-type-label); font-weight: var(--mj-weight-regular); resize: vertical; }
+.area:focus { outline: 2px solid var(--mj-focus); outline-offset: 0; }
+.rowH { display: flex; align-items: baseline; justify-content: space-between; }
+.rowH .labT { margin: 0; }
+.count { font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); color: var(--mj-primary); }
+.areaChips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.areaChip { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--mj-primary-weak); color: var(--mj-primary); font: inherit; font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); cursor: pointer; }
+.addChip { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 10px; border: 1px solid var(--mj-line); border-radius: 6px; background: var(--mj-surface); color: var(--mj-text-sub); font: inherit; font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); cursor: pointer; }
+.feeRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; }
+.money { display: flex; align-items: center; gap: 6px; min-height: var(--mj-hit-min); padding: 0 12px; border: 1px solid var(--mj-line-control); border-radius: var(--mj-radius-field); background: var(--mj-field-bg); font-size: var(--mj-type-label); color: var(--mj-text-sub); }
+.money input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; text-align: right; font: inherit; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.money input:focus { outline: none; }
+.money:focus-within { border-color: var(--mj-focus); }
+.contacts { display: flex; flex-wrap: wrap; gap: 6px; }
+.cBtn { min-height: 36px; padding: 0 12px; border: 1px solid var(--mj-line); border-radius: var(--mj-radius-btn); background: var(--mj-surface); color: var(--mj-text-sub); font: inherit; font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); cursor: pointer; }
+.cBtn[aria-pressed="true"] { border-color: var(--mj-primary); background: var(--mj-primary-weak); color: var(--mj-primary); }
+.times { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; color: var(--mj-text-mute); }
+.picked { margin: 0; font-size: var(--mj-type-caption); color: var(--mj-text-sub); }
+
+@media (min-width: 1024px) {
+  .head { flex-direction: row; align-items: center; gap: 16px; }
+  .headTabs { flex: 1 1 auto; }
+  .headAct { display: block; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .card { padding: 14px 16px; gap: 10px; }
+  .phoneBar { display: none; }
+}

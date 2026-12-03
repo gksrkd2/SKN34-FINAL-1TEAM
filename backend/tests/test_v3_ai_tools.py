@@ -87,12 +87,13 @@ def test_ai_standard_equals_screen_market_quote():
     assert facts.basis == "market"  # AI가 공공 기준이라고 말하지 않게
 
 
-def test_market_only_for_full_dobae():
+def test_market_needs_dobae():
+    """도배가 있으면 시장 단가예요. 부분 공사도 공간 몫으로 세서 시장 단가(2026-11-30)"""
     from app.quote.service import market_of
 
-    assert market_of(_st(scope="partial")) is None
-    assert market_of(_st(trades=("mokgong",))) is None
-    assert market_of(_st(trades=("dobae", "mokgong"), mokgong_scope="partial")) is None
+    assert market_of(_st(scope="partial")) is not None
+    assert market_of(_st(trades=("mokgong",))) is not None  # 목공만도 시장 단가(2026-12-01)
+    assert market_of(_st(trades=("dobae", "mokgong"), mokgong_scope="partial")) is not None
     assert market_of(_st(scope=None)) is not None  # v2 공사는 전체로 본다
     silk = market_of(_st(grade="basic"))[0].total
     assert market_of(_st(grade="economy"))[0].total < silk

@@ -26,7 +26,7 @@ from app.shared.ids import uuid7
 from app.shared.korean import i_ga
 from app.thread import service as thread_service
 
-LABEL = {"mokgong": "목공", "dobae": "도배"}
+LABEL = {"mokgong": "목공", "dobae": "도배", "floor": "마루", "tile": "타일"}
 WEEKDAY = "월화수목금토일"
 
 

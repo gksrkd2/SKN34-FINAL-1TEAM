@@ -1,7 +1,7 @@
 // 실측 요청 내용(업체가 보는 것만: 동네 · 면적 · 집 상태 · 희망 기간 · 공사 시작 희망 · 가견적 · 예산 · 사진). 이름 · 연락처 · 동 · 호수는 없어요.
 // 폰(V04 · V06)은 한 줄 요약, 웹(D14)은 요약 칸(KeyValue)으로 보여요. 값은 API 값 그대로 모양만 바꿔요.
 import type { VendorVisitV3 } from "@/lib/api/vendor";
-import { dateShort, rangeText, timeSeoul, won } from "@/lib/format";
+import { dateShort, rangeText, won } from "@/lib/format";
 import { gradeLabel } from "@/lib/labels";
 import { PhotoGrid } from "@/components/ui/PhotoGrid";
 import { KeyValue } from "@/components/ui/Summary";
@@ -37,20 +37,16 @@ export function siteLine(v: VendorVisitV3): string | null {
   ].filter(Boolean).join(" · ") || null;
 }
 
-/** 웹 요약 칸(D14 k-kv) */
+/** 웹 요약 칸(D14 k-kv). 기간을 정하는 데 꼭 필요한 넷만 두 줄로: 고객 희망 · 공사 시작 희망 · 가견적(벽지) · 예산.
+ *  집 글은 제목에, 받은 때는 답 기한 알약에 이미 있어서 빼요. 현장 정보는 아래 한 줄(siteLine)로 */
 export function FactsKV({ v }: { v: VendorVisitV3 }) {
-  const items: [string, string][] = [["집", v.home || v.home_text || "—"]];
+  const items: [string, string][] = [];
   if (v.wish_start && v.wish_end) items.push(["고객 희망", rangeText(v.wish_start, v.wish_end, { weekday: true })]);
   if (v.work_wish_on) items.push(["공사 시작 희망", dateShort(v.work_wish_on)]);
-  if (v.estimate_total != null) items.push(["가견적", won(v.estimate_total)]);
-  if (v.grade) items.push(["벽지", gradeLabel(v.grade)]);
+  if (v.estimate_total != null) items.push([v.grade ? `가견적 · ${gradeLabel(v.grade)}` : "가견적", won(v.estimate_total)]);
   if (v.budget_won != null) items.push(["예산", won(v.budget_won)]);
-  // 고객이 적은 현장 정보(없으면 줄을 두지 않아요). 출입 방법은 실측이 확정된 뒤에만 서버가 줘요
-  if (v.site?.parking) items.push(["주차", YN[v.site.parking]]);
-  if (v.site?.elevator) items.push(["엘리베이터", YN[v.site.elevator]]);
-  if (v.site?.entry_note) items.push(["출입 방법", v.site.entry_note]);
-  items.push(["받은 때", `${dateShort(v.received_at)} ${timeSeoul(v.received_at)}`]);
-  return <KeyValue cols={3} items={items.map(([label, value]) => ({ key: label, label, value, num: true }))} />;
+  if (!items.length) return null;
+  return <KeyValue cols={2} items={items.map(([label, value]) => ({ key: label, label, value, num: true }))} />;
 }
 
 /** 고객이 올린 사진(위치 정보는 서버가 지운 뒤예요). 주소는 그 요청을 받은 업체만 여는 GET /vendor/visits/{vid}/photos/{fid}.

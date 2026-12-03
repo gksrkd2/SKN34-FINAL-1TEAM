@@ -12,7 +12,7 @@
 .mute { margin: 0; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
 
 .row { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.lbl { display: inline-flex; align-items: center; gap: 4px; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); color: var(--mj-text); }
+.lbl { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); color: var(--mj-text); }
 .tip { display: block; margin-bottom: 6px; }
 .tip:last-child { margin-bottom: 0; }
 .tipMore { padding: 0; border: 0; background: none; font: inherit; color: var(--mj-link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
@@ -40,19 +40,12 @@
 .actions { display: flex; gap: 8px; }
 .actions > * { flex: 1; }
 
-/* 공정 고르기(#193) */
-.chip:disabled { cursor: default; }
-.chip:disabled[aria-pressed="false"] { color: var(--mj-text-disabled); background: var(--mj-surface-sub); }
-.soon { margin-left: 4px; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+/* 공사 순서 띠(#193) */
 .order { margin: 0; padding: 8px 12px; border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); font-size: var(--mj-type-caption); color: var(--mj-text-sub); }
 .order span { color: var(--mj-text-mute); }
 .bare { display: flex; flex-direction: column; min-width: 0; }
-/* 원하는 공사: 공정 탭(목공 · 도배 · 바닥) */
-.wtabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.wtab { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; padding: 0 8px; border: 1px solid var(--mj-line-control); border-radius: var(--mj-radius-field); background: var(--mj-surface); color: var(--mj-text-sub); font: inherit; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); cursor: pointer; }
-.wtabOn { border-color: var(--mj-primary); background: var(--mj-primary); color: var(--mj-on-primary); }
-.wtab .soon { white-space: nowrap; margin-left: 0; }
-.wtabOn .soon { color: inherit; opacity: 0.85; }
-.wOn { display: inline-flex; }
-.wBad { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--mj-danger); }
-.wpanel { display: flex; flex-direction: column; gap: 16px; padding: 14px; border: 1px solid var(--mj-line); border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); }
+/* 원하는 공사(2026-11-30): '하고 싶은 공사' 칩 줄 아래에 고른 공정의 자세히 칸을 차례로 펼쳐요 */
+.detail { display: flex; flex-direction: column; gap: 14px; padding: 14px; border: 1px solid var(--mj-line); border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); min-width: 0; }
+.detail h3 { margin: 0; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+/* 제출할 때 오류 칸으로 옮겨 초점을 주는 칸(화면 읽기용, 테두리는 그리지 않아요) */
+.row[tabindex="-1"]:focus { outline: none; }

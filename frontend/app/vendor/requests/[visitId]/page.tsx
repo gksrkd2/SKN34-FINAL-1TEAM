@@ -1,68 +1,67 @@
 import { notFound } from "next/navigation";
+import { RequestFlow, type FlowJob } from "@/components/pro/flow/RequestFlow";
 import { ProHeader } from "@/components/pro/Shell";
-import { AcceptForm } from "@/components/pro/visit/AcceptForm";
 import { MarkSeen } from "@/components/pro/visit/MarkSeen";
-import { PeriodForm } from "@/components/pro/visit/PeriodForm";
-import { ProposeForm } from "@/components/pro/visit/ProposeForm";
-import { VisitStatus } from "@/components/pro/visit/VisitStatus";
-import { Desk } from "@/components/pro/desk/Desk";
-import { deskFeed } from "@/components/pro/desk/feed";
-import { visitTitle } from "@/components/pro/visit/facts";
-import { approvedVendorGate, getVendorVisit, vendorNow } from "@/lib/api/vendor";
+import { approvedVendorGate, getMyProfile, getQuoteBoard, getVendorJob, getVendorJobLog, getVendorSchedule, getVendorVisit, listVendorVisits, vendorNow } from "@/lib/api/vendor";
+import { getThread } from "@/lib/api/thread";
+import { serverGet, type Schemas } from "@/lib/backend/server";
 
 export const metadata = { title: "실측 요청" };
 
+/** 폰 머리 제목(무엇을 하는 단계인지 바로 알게) */
+const PHONE_TITLE: Record<string, string> = {
+  requested: "기간 답하기",
+  offered: "고객이 고르는 중",
+  picked: "날짜 수락",
+  proposed: "제안한 날 기다림",
+  booked: "실측",
+  visited: "견적서 보내기",
+  quoted: "견적서 보냄",
+  chosen: "확정된 요청",
+  declined: "못 받은 요청",
+  expired: "기한 지난 요청",
+  cancelled: "취소된 요청",
+  closed: "닫힌 요청",
+};
+/** 견적서 칸이 필요한 상태(실측 확정 · 실측함 · 견적서 보냄 · 확정) */
+const QUOTE_STATES = new Set(["booked", "visited", "quoted", "chosen"]);
+
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
-// 받은 실측 요청 하나(알림 link: /vendor/requests/{vid}). 상태에 따라:
-// 새 요청 → 기간 답하기(V04 · D14, ?decline=1이면 못 받아요 시트 V05) · 고객이 고른 날 → 날짜 수락(V06) · ?step=propose → 다른 날 제안(V07)
-// · 그 밖 → 상태 보기. 남의 요청이면 404(있는지도 알리지 않아요).
-export default async function VendorRequestPage({ params, searchParams }: { params: Promise<{ visitId: string }>; searchParams: Promise<{ step?: string | string[]; decline?: string | string[] }> }) {
+// 받은 실측 요청 하나(알림 · 작업함 · 실측 일정 · 채팅이 모두 이 주소로 와요). 요청 한 건을 한 페이지에서 끝까지:
+// 진행 띠(요청 받음 → 기간 답하기 → 고객 날짜 고름 → 실측 → 견적서 → 고객 확정 → 공사) + 지금 할 일 칸(RequestFlow).
+// ?decline=1이면 기간 답하기의 '못 받아요' 창을 바로 열어요. 남의 요청이면 404(있는지도 알리지 않아요).
+export default async function VendorRequestPage({ params, searchParams }: { params: Promise<{ visitId: string }>; searchParams: Promise<{ step?: string | string[]; decline?: string | string[]; view?: string | string[] }> }) {
   const { visitId } = await params;
   const sp = await searchParams;
   const me = await approvedVendorGate(`/vendor/requests/${encodeURIComponent(visitId)}`);
   const v = await getVendorVisit(visitId);
   if (!v) notFound();
-  const back = "/vendor";
-  const feed = await deskFeed(v.id, vendorNow("inbox"));
-  const title = visitTitle(v);
-  if (v.status === "requested") {
-    return (
-      <>
-        <ProHeader me={me} phone={{ title: "기간 답하기", back }} />
-        {v.new ? <MarkSeen visitId={v.id} /> : null}
-        <Desk feed={feed} say={[`새 실측 요청이 왔어요. ${title}.`, "되는 기간을 말로 적으면 오른쪽 달력에 표시해 드릴게요. 보내기는 직접 눌러 주세요."]}>
-          <PeriodForm v={v} now={vendorNow("period")} openDecline={one(sp.decline) === "1"} />
-        </Desk>
-      </>
-    );
+  const board = QUOTE_STATES.has(v.status) ? await getQuoteBoard(visitId) : null;
+  // 날짜 수락 · 실측 예정: 고른 날이 있는 주(월요일부터)의 내 실측 일정 · 영업일
+  let week: { items: NonNullable<Awaited<ReturnType<typeof getVendorSchedule>>>["items"]; openDays: Schemas["OpenDaysOut"] | null } | null = null;
+  // 지난 단계 보기(?view=3 · 4)도 그 달 달력을 그려요
+  if ((v.status === "picked" || v.status === "booked" || one(sp.view) === "3" || one(sp.view) === "4") && v.booked) {
+    const mon = `${v.booked.day.slice(0, 8)}01`; // 그 달 1일부터(달력 한 장)
+    const [sch, od] = await Promise.all([getVendorSchedule(vendorNow("sched"), mon), serverGet<Schemas["OpenDaysOut"]>("/vendor/open-days")]);
+    week = { items: sch?.items ?? [], openDays: od };
   }
-  if (v.status === "picked" && one(sp.step) === "propose") {
-    return (
-      <>
-        <ProHeader me={me} phone={{ title: "다른 날 제안", back: `/vendor/requests/${encodeURIComponent(v.id)}` }} />
-        <Desk feed={feed} say={["고객이 고른 날이 어려우면 다른 날을 제안해 주세요.", "고객이 다시 고르면 알려 드릴게요."]}>
-          <ProposeForm v={v} />
-        </Desk>
-      </>
-    );
-  }
-  if (v.status === "picked") {
-    return (
-      <>
-        <ProHeader me={me} phone={{ title: "날짜 수락", back }} />
-        <Desk feed={feed} say={[`${title} 고객이 실측 반나절을 골랐어요.`, "현장 정보를 보고 수락 · 다른 날 제안 · 못 받아요를 골라 주세요. 궁금한 건 고객 채팅으로 물어봐요."]}>
-          <AcceptForm v={v} now={vendorNow("accept")} />
-        </Desk>
-      </>
-    );
+  // 공사(확정 뒤): 작업함 '확정 공사' 줄에서 이 요청의 공사를 찾아 같은 페이지 7단계에서 관리해요
+  let job: FlowJob | null = null;
+  if (v.status === "chosen") {
+    // 이 요청의 채팅방이 공사(deal)를 알아요. 채팅방이 없으면 작업함 '확정 공사' 줄에서 찾아요
+    const th = v.thread_id ? await getThread(v.thread_id) : null;
+    const dealId = th?.deal_id ?? (await listVendorVisits("jobs")).items.find((r) => r.id === v.id && r.deal_id)?.deal_id ?? null;
+    if (dealId) {
+      const [j, log, profile] = await Promise.all([getVendorJob(dealId), getVendorJobLog(dealId), getMyProfile().catch(() => null)]);
+      if (j) job = { job: j, log, taxKind: profile?.tax_kind ?? "general", step: one(sp.step) ?? null };
+    }
   }
   return (
     <>
-      <ProHeader me={me} phone={{ title: "실측 요청", back }} />
-      <Desk feed={feed} say={v.status === "booked" ? ["실측 날이 잡혔어요.", "다녀오시면 실측 견적서를 올려 주세요. 현장 정보(주차 · 출입)는 오른쪽에서 볼 수 있어요."] : [`${title} 요청의 지금 상태예요.`]}>
-        <VisitStatus v={v} now={vendorNow("inbox")} />
-      </Desk>
+      <ProHeader me={me} phone={{ title: PHONE_TITLE[v.status] ?? "실측 요청", back: "/vendor" }} />
+      {v.new ? <MarkSeen visitId={v.id} /> : null}
+      <RequestFlow v={v} board={board} now={vendorNow(v.status === "requested" ? "period" : "quote")} openDecline={one(sp.decline) === "1"} week={week} job={job} view={Number(one(sp.view)) || null} />
     </>
   );
 }

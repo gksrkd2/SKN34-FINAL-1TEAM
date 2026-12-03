@@ -5,7 +5,7 @@ from decimal import Decimal
 from app.calc.common import COUNTED, won
 
 STATES = {"included", "bundled", "separate", "optional", "after_visit", "excluded"}
-BASES = {"public", "assumed", "none"}
+BASES = {"public", "market", "assumed", "none"}
 
 
 def check_quote(r, vat_rate: Decimal = Decimal("0.1")) -> None:

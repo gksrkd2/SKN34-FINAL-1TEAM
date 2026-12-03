@@ -403,8 +403,9 @@ test("J10 업체: 가입 신청 → 보완 → 승인 → 처음 할 일 → 단
       const row = rows.items.find((r) => r.id === visitId);
       expect(row, "작업함 할 일에 새 요청").toBeTruthy();
       const tabs = shown(page.getByRole("navigation", { name: "작업함 탭" })).first();
-      for (const t of ["할 일", "기다림", "일정", "공사", "끝남"]) await expect(tabs.getByRole("link", { name: new RegExp(`^${t}`) })).toBeVisible();
-      await expect(tabs.getByRole("link", { name: /^할 일/ })).toContainText("1");
+      for (const t of ["고객 요청", "대기", "실측 일정", "확정 공사"]) await expect(tabs.getByRole("link", { name: new RegExp(`^${t}`) })).toBeVisible();
+      await expect(shown(page.getByRole("link", { name: /^끝난 일/ })).first()).toBeVisible();
+      await expect(tabs.getByRole("link", { name: /^고객 요청/ })).toContainText("1");
       const label = row!.state?.label ?? "새 실측 요청";
       await expect(shown(page.getByText(label, { exact: true })).first()).toBeVisible();
       if (row!.area_label) await expect(shown(page.getByText(row!.area_label)).first()).toBeVisible();

@@ -31,10 +31,12 @@ export type PhoneHeader = {
 };
 
 /** pending: 누가 로그인했는지 아직 모를 때(오류 화면) 로고만 그려요. only: 레이아웃이 반쪽만 그릴 때 */
-export function HeaderBar({ session, admin = false, unread = 0, pending = false, phone, only, legacy = false, sticky = true }: {
+export function HeaderBar({ session, admin = false, unread = 0, chatUnread = 0, pending = false, phone, only, legacy = false, sticky = true }: {
   session: Session | null;
   admin?: boolean;
   unread?: number;
+  /** 채팅 메뉴 배지: 안 읽은 대화 수 */
+  chatUnread?: number;
   pending?: boolean;
   phone?: PhoneHeader;
   only?: "web" | "phone";
@@ -60,7 +62,7 @@ export function HeaderBar({ session, admin = false, unread = 0, pending = false,
             {logo(s.logo)}
             {pending ? null : (
               <>
-                <nav aria-label="주 메뉴" className={s.nav}><NavLinks kind={kind} lock={lock} /></nav>
+                <nav aria-label="주 메뉴" className={s.nav}><NavLinks kind={kind} lock={lock} counts={{ chat: chatUnread }} /></nav>
                 <div className={s.right}>
                   {bell ? <NotifyBell unread={unread} /> : null}
                   {account ? <AccountMenu label={account.label} role={account.role} /> : <Link href="/login" className={s.login}>로그인</Link>}

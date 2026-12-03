@@ -1,3 +1,68 @@
-.group { display: flex; flex-direction: column; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--mj-line-soft); min-width: 0; }
-.h { margin: 0; font-size: var(--mj-type-title-s); font-weight: var(--mj-weight-semibold); color: var(--mj-text); }
-.help { margin: 0; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+/* 실측 영업일: 웹 [요일 · 쉬는 날 | 큰 칸 달력], 폰은 위아래로 쌓기 */
+.head { display: block; }
+/* 폰: 제목은 머리 띠에 있어서 화면 읽기용으로만, 저장은 아래 띠 */
+.title { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.headAct { display: none; }
+.cols { display: flex; flex-direction: column; gap: 12px; }
+.left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); min-width: 0; }
+.cardH { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--mj-line-soft); }
+.h { margin: 0; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.count { font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); color: var(--mj-primary); }
+.sub { margin: 0; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+
+/* 요일 네모 단추 */
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.day { min-height: var(--mj-hit-min); border: 1px solid var(--mj-line); border-radius: var(--mj-radius-field); background: var(--mj-surface); color: var(--mj-text-sub); font: inherit; font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); cursor: pointer; }
+.day[aria-pressed="true"] { border-color: var(--mj-primary); background: var(--mj-primary); color: var(--mj-on-primary); }
+/* 빠른 선택: 세 칸 나란히 */
+.presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.preset { min-height: 40px; border: 1px solid var(--mj-line); border-radius: var(--mj-radius-btn); background: var(--mj-surface); color: var(--mj-text); font: inherit; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); cursor: pointer; }
+.preset[aria-pressed="true"] { border-color: var(--mj-primary); background: var(--mj-primary-weak); color: var(--mj-primary); }
+
+/* 쉬는 날 목록 */
+.offList { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; max-height: 120px; overflow-y: auto; }
+.offChip { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--mj-radius-pill); background: var(--mj-danger-weak); color: var(--mj-danger); font: inherit; font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); cursor: pointer; }
+.none { margin: 0; font-size: var(--mj-type-label); color: var(--mj-text-mute); }
+
+/* 달력 */
+.calHead { display: flex; align-items: center; justify-content: space-between; }
+.calT { margin: 0; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); }
+.calNav { display: flex; gap: 6px; }
+.navBtn { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--mj-line); border-radius: var(--mj-radius-btn); background: var(--mj-surface); color: var(--mj-text); cursor: pointer; }
+.navBtn:disabled { opacity: 0.4; cursor: default; }
+.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.wd { padding: 4px 0; text-align: center; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.sun { color: var(--mj-danger); }
+.sat { color: var(--mj-link); }
+.blank { min-height: 40px; }
+.cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; min-height: 40px; border: 1px solid transparent; border-radius: var(--mj-radius-field); font: inherit; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); cursor: pointer; }
+.cell small { font-size: var(--mj-type-caption); font-weight: var(--mj-weight-regular); line-height: 1.1; }
+.open { border-color: var(--mj-line); background: var(--mj-surface); color: var(--mj-text); }
+.open:hover { border-color: var(--mj-primary); }
+.off { border-color: var(--mj-danger-weak); background: var(--mj-danger-weak); color: var(--mj-danger); }
+.closed { background: var(--mj-surface-sub); color: var(--mj-text-disabled); cursor: default; }
+.past { background: transparent; color: var(--mj-text-disabled); cursor: default; }
+.today { border-color: var(--mj-primary) !important; background: var(--mj-primary-weak); color: var(--mj-primary); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-size: var(--mj-type-caption); color: var(--mj-text-sub); }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.lg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--mj-line); }
+.lg.off { border-color: var(--mj-danger-weak); }
+
+.dirty { font-size: var(--mj-type-caption); color: var(--mj-danger); font-weight: var(--mj-weight-semibold); }
+
+/* 웹: 머리(제목 · 저장) + 두 칸, 한 화면 안. 아래 띠는 폰만 */
+@media (min-width: 1024px) {
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .title { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal; margin: 0; font-size: var(--mj-type-title); font-weight: var(--mj-weight-heavy); color: var(--mj-text); }
+  .headAct { display: flex; align-items: center; gap: 12px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); gap: 16px; align-items: start; }
+  .grid { gap: 8px; }
+  .cell, .blank { min-height: 52px; }
+  .phoneBar { display: none; }
+}
+/* 공휴일: 날짜 숫자 빨강 + 칸 아래 이름(작게, 한 줄) */
+.holN { color: var(--mj-danger); }
+.holT { max-width: 100%; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mj-danger); }
+.past .holN, .past .holT { color: var(--mj-text-disabled); }
+.lgHol { border-color: var(--mj-danger); background: var(--mj-danger-weak); }

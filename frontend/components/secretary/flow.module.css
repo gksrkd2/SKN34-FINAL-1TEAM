@@ -31,7 +31,8 @@
 .typing { color: var(--mj-text-mute); }
 .input { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--mj-line); background: var(--mj-surface); }
 /* 입력칸 + 위 질문 버튼 줄을 함께 아래에 붙여요(#180) */
-.dock { position: sticky; bottom: 0; border-top: 1px solid var(--mj-line); background: var(--mj-surface); }
+/* 12/1 시안: 입력칸 위 줄을 빼요 */
+.dock { position: sticky; bottom: 0; background: var(--mj-surface); }
 .dock .input { position: static; border-top: 0; padding-top: 6px; }
 .quick { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; padding: 8px 16px 0; scrollbar-width: none; }
 .quick::-webkit-scrollbar { display: none; }
@@ -67,6 +68,11 @@
 .vlist { display: flex; flex-direction: column; gap: 8px; }
 .vrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--mj-line); border-radius: 10px; }
 .vrow b { display: block; }
+/* 금액은 한 줄로(파일 줄이 넓어도 '201만 / 원'으로 꺾이지 않게) */
+.vrow > .mj-num { flex: none; white-space: nowrap; }
+.vrow > .vcol { flex: 1; }
+.vrowWrap { flex-wrap: wrap; }
+.vfiles { flex-basis: 100%; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .vrowOn { border-color: var(--mj-primary); background: var(--mj-primary-weak); }
 .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 
@@ -95,7 +101,7 @@
 /* 보드 실측 요청(2026-11-26) */
 .reqVendor { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--mj-line); }
 .reqHead { margin: 0; font-size: var(--mj-type-label); }
-.vname { display: inline-flex; align-items: center; min-height: 32px; padding: 0; border: 0; background: none; font: inherit; font-weight: var(--mj-weight-bold); color: var(--mj-text); cursor: pointer; text-align: left; }
+.vname { display: inline-flex; align-items: center; min-height: 40px; padding: 0; border: 0; background: none; font: inherit; font-weight: var(--mj-weight-bold); color: var(--mj-text); cursor: pointer; text-align: left; }
 .vname:hover { color: var(--mj-primary); text-decoration: underline; }
 /* 업체 자세히 창 */
 .vdTop { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
@@ -131,10 +137,6 @@
 /* 보드 머리의 목공 지금 칸(#203) */
 .planMok { font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); color: var(--mj-text-sub); white-space: nowrap; }
 /* 공정 탭(폰). 위 공사 띠가 보이는 폭(≥768)은 띠의 탭 줄을 써요 */
-.flowTabs { display: flex; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--mj-line); background: var(--mj-surface); }
-.flowTab { flex: 1; min-height: var(--mj-hit-min); border: 1px solid var(--mj-line); border-radius: var(--mj-radius-pill); background: var(--mj-surface); color: var(--mj-text-sub); font: inherit; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); cursor: pointer; }
-.flowTabOn { border-color: var(--mj-primary); background: var(--mj-primary); color: var(--mj-on-primary); }
-@media (min-width: 768px) { .flowTabs { display: none; } }
 /* #237 리뷰: 업체 창 시공 사례를 눌러 크게 보기 */
 .pic { display: block; width: 100%; min-height: 40px; padding: 0; border: 0; border-radius: 8px; background: none; cursor: zoom-in; }
 /* #237 리뷰: 업체 창 리뷰 머리(제목 · 순서) · 자주 나온 말 */
@@ -154,3 +156,67 @@
 /* 11/29 점검: 화면 높이를 고정하고 대화 칸 안에서만 스크롤해요(머리 · 띠 · 플랜 · 입력 칸은 그대로) */
 .log { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 @media (min-width: 1024px) { .log { padding-inline: max(28px, calc((100% - 760px) / 2)); } }
+
+/* 전체 탭 공종별 금액 표(표준견적서 · 최종견적서) */
+.money { width: 100%; border-collapse: collapse; font-size: var(--mj-type-label); }
+.money th, .money td { padding: 6px 0; text-align: right; font-weight: var(--mj-weight-regular); }
+.money th[scope="row"], .money thead th:first-child { text-align: left; }
+.money thead th { color: var(--mj-text-mute); font-size: var(--mj-type-caption); border-bottom: 1px solid var(--mj-line); }
+.money tfoot th, .money tfoot td { border-top: 1px solid var(--mj-line); font-weight: var(--mj-weight-bold); }
+.moneyWait { color: var(--mj-text-mute); }
+
+/* 12/1 시안: 대화 시간 줄(이름표 대신) */
+.timeLine { display: flex; align-items: center; gap: 10px; margin: 0; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.timeLine::before, .timeLine::after { content: ""; flex: 1; height: 1px; background: var(--mj-line-soft); }
+/* 12/1 시안: 전체 진행 공정 카드(크기 같게 · 카드 전체가 눌림) */
+.lane { width: 100%; min-height: 128px; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.lane:hover { border-color: var(--mj-primary); }
+.lane:focus-visible { outline: 2px solid var(--mj-primary); outline-offset: 2px; }
+.laneTop { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.laneBar { display: block; height: 6px; border-radius: 3px; background: var(--mj-fill); overflow: hidden; }
+.laneBar i { display: block; height: 100%; background: var(--mj-primary); }
+.laneNow { font-size: var(--mj-type-label); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.laneGo { align-self: flex-end; font-size: var(--mj-type-caption); color: var(--mj-link); font-weight: var(--mj-weight-semibold); }
+/* 업체 정렬 · 필터 · 체크리스트(12/2 A안, #286) */
+.ckl { margin: 0; padding: 7px 10px; border-radius: 10px; background: var(--mj-surface-sub); font-size: var(--mj-type-caption); color: var(--mj-text-sub); }
+.srt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chip { min-height: 40px; padding: 0 12px; border: 1px solid var(--mj-line-control); border-radius: 999px; background: var(--mj-surface); font: inherit; font-size: var(--mj-type-caption); color: var(--mj-text-sub); cursor: pointer; }
+.chipOn { border-color: var(--mj-text); background: var(--mj-text); color: var(--mj-text-inverse); font-weight: var(--mj-weight-semibold); }
+.chipF { border-color: var(--mj-primary); background: var(--mj-primary-weak); color: var(--mj-primary); font-weight: var(--mj-weight-semibold); }
+.srtN { margin-left: auto; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.vck { display: flex; flex-wrap: wrap; gap: 8px; font-size: var(--mj-type-caption); }
+.vckY { color: var(--mj-ok); font-weight: var(--mj-weight-semibold); }
+.vckN { color: var(--mj-text-mute); }
+.vrowDim { opacity: .45; }
+/* 지금 할 일 띠(12/2 결정 4-C, #286) */
+.nowb { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; padding: 10px 12px; border-radius: 12px; background: var(--mj-text); color: var(--mj-text-inverse); }
+.nowb small { font-size: var(--mj-type-caption); opacity: .8; }
+.nowb b { font-size: var(--mj-type-label); }
+.nowb span { font-size: var(--mj-type-caption); opacity: .85; }
+/* 지난 카드 한 줄로 접기(12/2 10B) */
+.past .bubble { display: flex; align-items: center; gap: 8px; }
+.past .bubble > :not(:first-child):not(.pastOpen) { display: none; }
+.past .bubble > :first-child { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mj-text-mute); }
+.pastOpen { flex: none; min-height: 40px; padding: 0 10px; border: 0; background: none; color: var(--mj-link); font: inherit; font-size: var(--mj-type-caption); cursor: pointer; }
+/* 업체 × 날짜 표(12/2 1A): 표만 옆으로 밀어요(화면은 가로 스크롤 없음) */
+.dayWrap { overflow-x: auto; max-width: 100%; }
+.dayTable { border-collapse: collapse; font-size: var(--mj-type-caption); }
+.dayTable th, .dayTable td { padding: 4px; border-bottom: 1px solid var(--mj-line); text-align: left; vertical-align: top; white-space: nowrap; }
+.dayTable thead th { font-weight: var(--mj-weight-semibold); }
+.dayTable td { min-width: 64px; }
+.dayN { display: block; color: var(--mj-link); font-size: var(--mj-type-caption); }
+.dayBtn { display: block; width: 100%; min-height: 40px; margin: 2px 0; padding: 0 8px; border: 1px solid var(--mj-line); border-radius: 8px; background: var(--mj-surface); color: var(--mj-text); font: inherit; cursor: pointer; }
+.dayOn { border-color: var(--mj-primary); background: var(--mj-primary); color: var(--mj-on-primary); }
+.dayBad { border-color: var(--mj-badge-bad-fg); background: var(--mj-badge-bad-bg); color: var(--mj-badge-bad-fg); }
+/* 공정별 체크리스트(12/2 3C) */
+.cklWhy { display: block; margin-top: 2px; }
+.vckN3 { color: var(--mj-text); }
+
+/* 대화의 업체 카드(12/2 시안 10): 이름 · ★ 리뷰 · 체크 · 가견적 · 자세히 › · 담기 */
+.cv { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin: 8px 0 4px; }
+.cvc { display: flex; flex-direction: column; gap: 4px; padding: 11px 12px; border: 1.5px solid var(--mj-line); border-radius: var(--mj-radius-card); background: var(--mj-surface); min-width: 0; }
+.cvcOn { border-color: var(--mj-primary); box-shadow: 0 0 0 1.5px var(--mj-primary); }
+.cvn { font-size: var(--mj-type-body); }
+.star { color: var(--mj-star); }
+.cvp { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.cvi { min-height: var(--mj-hit-min); padding: 0; border: 0; background: none; color: var(--mj-link); font: inherit; font-size: var(--mj-type-label); white-space: nowrap; cursor: pointer; }

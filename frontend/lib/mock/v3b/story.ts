@@ -364,7 +364,7 @@ function maruQuote(): S["VendorQuoteOut"] {
     id: I.quote.maru, code: "Q-2612-0101", version: 1, sent_at: T.maruQuote, measured_on: "2026-12-15", entered_amount: 2970000, vat_mode: "excluded",
     supply: 2970000, vat: 297000, total: 3267000, days: 2, valid_until: "2026-12-31", created_at: T.maruQuote, updated_at: T.maruQuote,
     files: [{ file_id: I.file.pdf, filename: "마루와벽_상계동_견적서.pdf", content_type: "application/pdf", size: 421888, sort: 0 }],
-    incl_removal: true, incl_waste: true, paper_spec: "LX 베스띠", warranty_months: 12,
+    incl_removal: true, incl_waste: true, paper_spec: "LX 베스띠", warranty_months: 12, incl_moving: false, incl_baseboard: true, customer_ack_at: T.maruQuote,
   };
 }
 function gyeolQuote(): S["VendorQuoteOut"] {
@@ -372,7 +372,7 @@ function gyeolQuote(): S["VendorQuoteOut"] {
     id: I.quote.gyeol, code: "Q-2612-0102", version: 1, sent_at: T.gyeolQuote, measured_on: "2026-12-16", entered_amount: 2860000, vat_mode: "included",
     supply: 2600000, vat: 260000, total: 2860000, days: 3, valid_until: "2026-12-31", created_at: T.gyeolQuote, updated_at: T.gyeolQuote,
     files: [{ file_id: I.file.xls, filename: "결도배 견적서.xlsx", content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size: 38912, sort: 0 }],
-    incl_removal: true, incl_waste: false, paper_spec: null, warranty_months: 6,
+    incl_removal: true, incl_waste: false, paper_spec: null, warranty_months: 6, incl_moving: true, incl_baseboard: false, customer_ack_at: T.gyeolQuote,
   };
 }
 function mockDeal(c: Ctx): S["DealOut"] | null {
@@ -450,6 +450,7 @@ export function mockSchedule(step: StepKey, projectId: string): S["ScheduleOut"]
       deal,
       dates_state: c.past("scheduled") ? "scheduled" : requested ? "requested" : c.past("dates") ? "proposed" : "waiting",
       proposal,
+      proposal_days: proposal ? proposal.days : [],
       request: requested ? { id: I.dateRequest, wish_dates: ["2027-01-11", "2027-01-18"], reason: "이사 날짜가 바뀌었어요", due_at: T.dateReqDue, ...due(T.dateReqDue, c.now), status: "open", created_at: T.dateReq } : null,
       requests_left: requested ? 1 : 2,
       fit: null,
@@ -535,6 +536,7 @@ export function mockOverview(step: StepKey, projectId: string): S["OverviewOut"]
     contacts: [], checks: [{ key: "office", label: "관리사무소에 공사 신고하기", done: false, done_at: null }],
     after_steps: afterSteps(c),
     vendors: vendorSteps(c),
+    flow: [],
   };
 }
 

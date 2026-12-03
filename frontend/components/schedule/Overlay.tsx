@@ -7,7 +7,7 @@ import { day } from "@/components/confirm/text";
 import { isAccepted, span, stateOf, type TradeDates } from "./text";
 import s from "./schedule.module.css";
 
-const ORDER = ["mokgong", "dobae"];
+const ORDER = ["mokgong", "tile", "floor", "dobae"];
 
 type Props = { trades: string[]; rows: TradeDates[]; current: string };
 

@@ -34,7 +34,7 @@ const OVER = "10억 원까지 넣을 수 있어요.";
 const UNREAD = "말씀하신 금액을 읽지 못했어요. 금액을 직접 적어 주세요.";
 const digits = (v: string) => v.replace(/\D/g, "").slice(0, 11);
 
-export function ExtraForm({ job, taxKind }: { job: JobV3; taxKind: string }) {
+export function ExtraForm({ job, taxKind, embedded = false, base }: { job: JobV3; taxKind: string; /** 요청 흐름 페이지 안에 끼울 때: 머리 · Main 없이 */ embedded?: boolean; /** 이 공사로 돌아올 주소(흐름 페이지) */ base?: string }) {
   const router = useRouter();
   const toast = useToast();
   const v = job.visit;
@@ -52,7 +52,7 @@ export function ExtraForm({ job, taxKind }: { job: JobV3; taxKind: string }) {
   const [hold, setHold] = useState<string | null>(null);
   const [key] = useState(newKey);
   const refs = { title: useRef<HTMLInputElement>(null), reason: useRef<HTMLInputElement>(null), amount: useRef<HTMLInputElement>(null) };
-  const back = `/vendor/jobs/${enc(job.deal_id)}`;
+  const back = base ?? `/vendor/jobs/${enc(job.deal_id)}`;
   const preview = usePreview(job.deal_id, amount, vat);
 
   async function go() {
@@ -97,6 +97,47 @@ export function ExtraForm({ job, taxKind }: { job: JobV3; taxKind: string }) {
     return said.length ? `${eulReul(said.join(" · "))} 채웠어요.${miss} 사진을 붙이고 보내기는 직접 눌러 주세요.` : miss ? miss.trim() : "못 읽었어요. 예: 곰팡이 방지 처리 12만 원, 부가세 포함, 벽 안쪽까지 곰팡이가 퍼져서";
   }
 
+  const titleF = <Field ref={refs.title} label="항목" maxLength={60} value={title} error={err.title} onChange={(e) => { setTitle(e.target.value); setErr((x) => ({ ...x, title: undefined })); }} />;
+  const reasonF = <Field ref={refs.reason} label="이유" maxLength={200} value={reason} error={err.reason} onChange={(e) => { setReason(e.target.value); setErr((x) => ({ ...x, reason: undefined })); }} />;
+  const amountF = <Field ref={refs.amount} label={taxKind === "simplified" ? "받을 금액" : "금액"} unit="원" num inputMode="numeric" value={amount ? Number(amount).toLocaleString("ko-KR") : ""} error={hold ?? err.amount} onChange={(e) => { const n = digits(e.target.value); setAmount(n); setHold(null); setErr((x) => ({ ...x, amount: Number(n) > AMOUNT_MAX ? OVER : undefined })); }} />;
+  const vatF = fixed ? (
+    <Small>{fixed === "exempt" ? "면세 업체라 부가세가 없어요." : "간이과세라 부가세를 따로 붙이지 않아요. 적은 금액이 고객이 보는 금액이에요."}</Small>
+  ) : (
+    <>
+      {/* CF-64: 칸 이름 '부가세' + 포함 · 빼고 · 면세 */}
+      <Segmented legend="부가세" options={(["included", "excluded", "exempt"] as Vat[]).map((m) => ({ value: m, label: VAT_MODE_LABEL[m] }))} value={vat} onChange={(x) => { setVat(x as Vat); setErr((e) => ({ ...e, vat: undefined })); }} />
+      {err.vat ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.vat}</p> : null}
+    </>
+  );
+  const calcF = preview ? <CalcBox tone="form" lines={[{ terms: [{ n: preview.supply, unit: "원", label: "공급가" }, "+", { n: preview.vat, unit: "원", label: "부가세" }], result: { n: preview.total, unit: "원" } }]} /> : null;
+  const photoF = <PhotoPick kind="work_photo" label="추가 금액 사진" max={5} value={photos} onChange={setPhotos} busy={uploading} setBusy={setUploading} />;
+  const formErr = err.form ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.form}</p> : null;
+  const sendBtn = (size: "md" | "lg") => <Button size={size} block onClick={go} busy={busy || uploading}>{busy ? "보내는 중" : "고객에게 보내기"}</Button>;
+
+  // 요청 한 건 페이지 안: [말로 채우기 · 항목 · 이유 | 금액 · 부가세 · 계산 · 사진 · 보내기] 두 칸
+  if (embedded) {
+    return (
+      <div className={s.embed}>
+        <section className={s.embedCard} aria-label="추가 금액 내용">
+          <AssistBox hint="항목 · 금액 · 부가세 · 이유를 말로 적으면 칸을 채워요." examples={["곰팡이 방지 처리 12만 원, 부가세 포함, 벽 안쪽까지 곰팡이가 퍼져서"]} onText={assist} />
+          {titleF}
+          {reasonF}
+        </section>
+        <section className={s.embedCard} aria-label="추가 금액 보내기">
+          {amountF}
+          {vatF}
+          {calcF}
+          {photoF}
+          {formErr}
+          <div className={s.embedActs}>
+            <Button size="md" variant="secondary" href={back}>닫기</Button>
+            {sendBtn("md")}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <>
       <Main narrow>
@@ -105,27 +146,17 @@ export function ExtraForm({ job, taxKind }: { job: JobV3; taxKind: string }) {
         <AssistBox hint="항목 · 금액 · 부가세 · 이유를 말로 적으면 칸을 채워요." examples={["곰팡이 방지 처리 12만 원, 부가세 포함, 벽 안쪽까지 곰팡이가 퍼져서"]} onText={assist} />
         <Group>
           {/* CF-65: 칸 이름 '무엇' → '항목' */}
-          <Field ref={refs.title} label="항목" maxLength={60} value={title} error={err.title} onChange={(e) => { setTitle(e.target.value); setErr((x) => ({ ...x, title: undefined })); }} />
-          <Field ref={refs.reason} label="이유" maxLength={200} value={reason} error={err.reason} onChange={(e) => { setReason(e.target.value); setErr((x) => ({ ...x, reason: undefined })); }} />
-          <Field ref={refs.amount} label={taxKind === "simplified" ? "받을 금액" : "금액"} unit="원" num inputMode="numeric" value={amount ? Number(amount).toLocaleString("ko-KR") : ""} error={hold ?? err.amount} onChange={(e) => { const n = digits(e.target.value); setAmount(n); setHold(null); setErr((x) => ({ ...x, amount: Number(n) > AMOUNT_MAX ? OVER : undefined })); }} />
-          {fixed ? (
-            <Small>{fixed === "exempt" ? "면세 업체라 부가세가 없어요." : "간이과세라 부가세를 따로 붙이지 않아요. 적은 금액이 고객이 보는 금액이에요."}</Small>
-          ) : (
-            <>
-              {/* CF-64: 칸 이름 '부가세' + 포함 · 빼고 · 면세 */}
-              <Segmented legend="부가세" options={(["included", "excluded", "exempt"] as Vat[]).map((m) => ({ value: m, label: VAT_MODE_LABEL[m] }))} value={vat} onChange={(x) => { setVat(x as Vat); setErr((e) => ({ ...e, vat: undefined })); }} />
-              {err.vat ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.vat}</p> : null}
-            </>
-          )}
-          {preview ? (
-            <CalcBox tone="form" lines={[{ terms: [{ n: preview.supply, unit: "원", label: "공급가" }, "+", { n: preview.vat, unit: "원", label: "부가세" }], result: { n: preview.total, unit: "원" } }]} />
-          ) : <Small>금액과 부가세를 넣으면 믿집이 공급가 · 부가세 · 합계를 계산해서 보여요.</Small>}
-          <PhotoPick kind="work_photo" label="추가 금액 사진" max={5} value={photos} onChange={setPhotos} busy={uploading} setBusy={setUploading} />
-          {err.form ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.form}</p> : null}
+          {titleF}
+          {reasonF}
+          {amountF}
+          {vatF}
+          {calcF ?? <Small>금액과 부가세를 넣으면 믿집이 공급가 · 부가세 · 합계를 계산해서 보여요.</Small>}
+          {photoF}
+          {formErr}
         </Group>
       </Main>
       <BottomBar note="고객이 승인하기 전에는 합계에 넣지 않아요 · 거절되면 고쳐서 다시 올려요 · 결제는 믿집 밖에서 해요">
-        <Button size="lg" block onClick={go} busy={busy || uploading}>{busy ? "보내는 중" : "고객에게 보내기"}</Button>
+        {sendBtn("lg")}
       </BottomBar>
     </>
   );

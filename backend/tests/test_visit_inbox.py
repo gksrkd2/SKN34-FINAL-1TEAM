@@ -273,3 +273,47 @@ def test_inbox_tabs_order_and_seen(api):
         "recent": {"requested": 3, "quoted": 1, "chosen": 0},
         "sched": 0,  # v3 일정 탭 (0단계는 0, 1단계에서 셈)
     }
+
+
+def test_done_cursor_keeps_rows_closed_at_the_same_time(api):
+    """끝남 쪽 나누기(#268): 같은 때에 끝난 줄이 쪽 끝에 걸려도 빠지거나 겹치지 않는다"""
+    a = listed(api, "maru@mitjip.test", "마루와벽")
+    _, first = home(api)
+    projects = [first] + [
+        api.post("/projects", json=project_body(**NOWON_32)).json() for _ in range(4)
+    ]
+    for p in projects:
+        send(api, p["id"], [a])
+    ids = [
+        str(query("select id from visits where project_id = $1", uuid.UUID(p["id"]))[0]["id"])
+        for p in projects
+    ]
+    query("update visits set status = 'cancelled' where id = any($1)", [uuid.UUID(x) for x in ids])
+    query(
+        "update visit_events set at = now() - interval '3 days' where visit_id = any($1)",
+        [uuid.UUID(x) for x in ids],
+    )
+    for i, vid in enumerate(ids):  # 맨 앞 하나만 1분 늦게, 나머지 넷은 같은 때에 끝남
+        query(
+            "insert into visit_events (id, visit_id, from_status, to_status, at) values"
+            " (gen_random_uuid(), $1, 'requested', 'cancelled',"
+            " date_trunc('second', now()) - interval '1 day' + make_interval(mins => $2))",
+            uuid.UUID(vid),
+            1 if i == 0 else 0,
+        )
+
+    login(api, "maru@mitjip.test")
+    whole = api.get(INBOX, params={"tab": "done"}).json()
+    assert len(whole["items"]) == 5 and whole["next_before"] is None
+    assert whole["items"][0]["id"] == ids[0]
+    seen, before, calls = [], None, 0
+    while True:
+        params = {"tab": "done", "limit": 2} | ({"before": before} if before else {})
+        page = api.get(INBOX, params=params).json()
+        seen += [x["id"] for x in page["items"]]
+        before, calls = page["next_before"], calls + 1
+        if not before:
+            break
+        assert calls < 10
+    assert len(seen) == len(set(seen)) == 5 and set(seen) == set(ids)
+    assert seen[0] == ids[0]

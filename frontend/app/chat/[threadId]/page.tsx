@@ -3,6 +3,8 @@ import { AppHeader } from "@/components/site/AppHeader";
 import { Avatar } from "@/components/project/Kit";
 import { Conversation } from "@/components/thread/Conversation";
 import { MoreMenu } from "@/components/thread/MoreMenu";
+import { ThreadSide } from "@/components/thread/ThreadSide";
+import { getVendorVisit } from "@/lib/api/vendor";
 import { getThread, getThreadVisit, isThreadId, listMessages, listThreadsOnce } from "@/lib/api/thread";
 import { todaySeoul } from "@/lib/format";
 import { requireRoleV3b as requireRole } from "@/lib/mock/v3b/session";
@@ -20,12 +22,15 @@ export default async function ThreadPage({ params }: { params: Promise<{ threadI
   const role = me.role === "vendor" ? "vendor" : "customer";
   const [messages, visit, rows] = await Promise.all([listMessages(threadId), getThreadVisit(thread, role), listThreadsOnce()]);
   const row = rows.find((r) => r.thread_id === thread.thread_id);
+  // 업체 웹: 대화 오른쪽에 '이 일' 카드
+  const job = role === "vendor" && thread.visit_id ? await getVendorVisit(thread.visit_id).catch(() => null) : null;
+  const conv = <Conversation key={thread.thread_id} role={role} thread={thread} visit={visit} visitLabel={row?.visit_label ?? null} initial={messages ?? []} today={todaySeoul()} />;
   return (
     <>
       <AppHeader only="phone" phone={{ title: thread.title, back: "/chat", lead: <Avatar name={thread.title} small />, action: <MoreMenu thread={thread} visit={visit} role={role} /> }} />
       <main id="main" className={s.main}>
         <h1 className="mj-sr">{thread.title} 채팅</h1>
-        <Conversation key={thread.thread_id} role={role} thread={thread} visit={visit} visitLabel={row?.visit_label ?? null} initial={messages ?? []} today={todaySeoul()} />
+        {job ? <div className={s.split}>{conv}<ThreadSide v={job} now={new Date().toISOString()} /></div> : conv}
       </main>
     </>
   );

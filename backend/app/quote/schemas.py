@@ -94,6 +94,8 @@ class QuoteDraftIn(BaseModel):
     # v3 '포함됐나요?' 칩 4칸 (D21). 비우면 '안 적었어요'
     incl_removal: bool | None = Field(default=None, description="기존 벽지 철거 포함")
     incl_waste: bool | None = Field(default=None, description="폐기물 처리 포함")
+    incl_moving: bool | None = Field(default=None, description="짐 옮기기 포함")
+    incl_baseboard: bool | None = Field(default=None, description="걸레받이 포함")
     paper_spec: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] | None = (
         Field(default=None, description="벽지 제조사 · 규격 (LX 베스띠 · 폭 106cm)")
     )
@@ -144,6 +146,11 @@ class VendorQuoteOut(BaseModel):
     incl_waste: bool | None = None
     paper_spec: str | None = None
     warranty_months: int | None = None
+    incl_moving: bool | None = None
+    incl_baseboard: bool | None = None
+    customer_ack_at: datetime | None = Field(
+        default=None, description="고객이 이 버전을 확인한 때 (= 실측 완료)"
+    )
 
 
 class QuoteBriefOut(BaseModel):

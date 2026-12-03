@@ -27,10 +27,21 @@ const MOK_STARTERS: Record<number, string[]> = {
   8: ["하자담보책임기간은 뭐예요?", "걸레받이는 언제 달아요?", "몰딩은 뭐예요?"],
 };
 
-/** 고객 공사 재재 질문 버튼: 지금 칸의 시작 질문 중 아직 안 물은 것(최대 3개). trade가 목공이면 목공 질문 */
+/** 마루 · 타일 탭 시작 질문. 위 두 목록에서 확인된 질문 중 공통 것만 다시 썼어요(마루 · 타일 탭에서 따로 확인하지는 않았어요) */
+const FLOOR_STARTERS: Record<number, string[]> = {
+  2: ["표준견적서는 뭐예요?", "가견적은 뭐예요?", "걸레받이는 언제 달아요?"],
+  3: ["걸레받이는 언제 달아요?", "가견적은 뭐예요?", "표준견적서는 뭐예요?"],
+  4: ["표준견적서와 업체 견적서는 왜 달라요?", "견적서에서 철거는 왜 따로 붙어요?", "걸레받이는 언제 달아요?"],
+  5: ["걸레받이는 언제 달아요?", "하자담보책임기간은 뭐예요?", "표준견적서는 뭐예요?"],
+  6: ["걸레받이는 언제 달아요?", "하자담보책임기간은 뭐예요?", "가견적은 뭐예요?"],
+  7: ["하자담보책임기간은 뭐예요?", "걸레받이는 언제 달아요?", "가견적은 뭐예요?"],
+  8: ["하자담보책임기간은 뭐예요?", "걸레받이는 언제 달아요?", "가견적은 뭐예요?"],
+};
+
+/** 고객 공사 재재 질문 버튼: 지금 칸의 시작 질문 중 아직 안 물은 것(최대 3개). trade가 목공 · 마루 · 타일이면 그 공정 질문 */
 export function starterChips(step: number, asked: readonly string[], trade: string = "dobae"): string[] {
   const done = new Set(asked.map((q) => q.trim()));
-  const list = trade === "mokgong" ? MOK_STARTERS : STARTERS;
+  const list = trade === "mokgong" ? MOK_STARTERS : trade === "floor" || trade === "tile" ? FLOOR_STARTERS : STARTERS;
   return (list[Math.min(Math.max(step, 2), 8)] ?? []).filter((q) => !done.has(q)).slice(0, 3);
 }
 

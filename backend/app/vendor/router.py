@@ -59,7 +59,9 @@ async def vendor_signup(
     owner_name: Annotated[str, Form(description="대표자 이름")],
     biz_no: Annotated[str, Form(description="사업자등록번호 10자리")],
     phone: Annotated[str, Form(description="휴대폰")],
-    trades: Annotated[list[str], Form(description="하는 공정 (dobae · mokgong, 여러 번)")],
+    trades: Annotated[
+        list[str], Form(description="하는 공정 (dobae · mokgong · floor · tile, 여러 번)")
+    ],
     areas: Annotated[list[str], Form(description="활동 지역 'seoul/노원구' (여러 번)")],
     license_file: Annotated[UploadFile, File(description="사업자등록증 (jpg · png · pdf)")],
     name: Annotated[str | None, Form(description="담당자 이름 (비우면 대표자)")] = None,
@@ -174,7 +176,7 @@ async def reapply(
 async def open_days(
     vendor: User = Depends(approved_vendor), s: AsyncSession = Depends(get_session)
 ) -> OpenDaysOut:
-    return await service.get_open_days(s, vendor)
+    return await service.get_open_days(s, vendor, today_seoul())
 
 
 @router.put(
@@ -234,7 +236,7 @@ async def remove_portfolio(
     return Response(status_code=204)
 
 
-TradeParam = Literal["dobae", "mokgong"]
+TradeParam = Literal["dobae", "mokgong", "floor", "tile"]
 
 
 @router.get(

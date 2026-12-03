@@ -2,28 +2,24 @@
 // 실측 견적서 올리기(V10 v_quote): 업체 양식 파일(PDF · 엑셀 · 사진) + 칸 4개(견적 금액 · 부가세 · 공사 기간 · 유효기간) + '포함됐나요?' 4가지.
 // 공급가 · 부가세 · 합계는 계산 엔진이 만들어요: 임시 저장(PUT …/quote)한 값으로만 '믿집 계산'을 보여요(화면은 더하지 않아요).
 // 금액 · 부가세를 바꾸면 잠시 뒤 임시 저장해서 다시 계산해요. 보내기 → PUT 뒤 POST …/quote/send(멱등 키). 확정된 견적서는 바뀌지 않아요.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Main, PageHead } from "@/components/site/Frame";
+import { Main } from "@/components/site/Frame";
 import { BottomBar } from "@/components/ui/BottomBar";
 import { Button } from "@/components/ui/Button";
-import { CalcBox } from "@/components/ui/CalcBox";
-import { ChoiceChips } from "@/components/ui/ChoiceChip";
-import { Field, SelectField } from "@/components/ui/Field";
-import { FileDrop } from "@/components/ui/FileDrop";
+import { Field } from "@/components/ui/Field";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import type { VendorQuoteBoard, VendorVisitV3 } from "@/lib/api/vendor";
 import { errorText, type Schemas } from "@/lib/backend/client";
-import { dateSeoul, dateShort, dueText, halfDayText, won } from "@/lib/format";
+import { dateSeoul, dateShort, dueText, won } from "@/lib/format";
 import { AssistBox } from "../assist/AssistBox";
+import { DirectDraft } from "./DirectDraft";
 import { SAID_AMOUNT, parseQuote } from "../assist/parse";
 import { enc, newKey, send, upload } from "../send";
 import { VAT_MODE_LABEL } from "../text";
-import { FileRow } from "@/components/ui/FileRow";
-import { Eyebrow, Group, Lead, Row, Rows, Small } from "../ui/parts";
 import { Segmented } from "@/components/ui/Segmented";
-import { occ, visitTitle } from "../visit/facts";
+import { FlowCols } from "../flow/FlowCols";
 import s from "./quote.module.css";
 
 type QFile = Schemas["QuoteFileOut"];
@@ -31,6 +27,14 @@ type Draft = Schemas["QuoteDraftIn"];
 type Vat = "included" | "excluded" | "exempt";
 const DOC_OK = /\.(pdf|xlsx?|csv|jpe?g|png|heic|webp)$/i;
 const WARRANTY = [{ value: "6", label: "6개월" }, { value: "12", label: "1년" }, { value: "24", label: "2년" }];
+/** 부가세 칸 이름 · 순서(시안): 별도 · 포함 · 면세 */
+const VAT_SHOW: Record<string, string> = { excluded: "별도", included: "포함", exempt: "면세" };
+const VAT_ORDER = ["excluded", "included", "exempt"];
+/** 파일 줄 아이콘 글자 */
+const extOf = (name: string) => { const m = /\.([a-z0-9]+)$/i.exec(name); const e = (m?.[1] ?? "").toLowerCase(); return e.startsWith("xls") || e === "csv" ? "XLSX" : e === "pdf" ? "PDF" : "IMG"; };
+const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+const DAY_PICK = [{ value: "1", label: "1일" }, { value: "2", label: "2일" }, { value: "3", label: "3일" }];
+const INCL = [{ value: "removal", label: "기존 벽지 철거" }, { value: "waste", label: "폐기물 처리" }, { value: "moving", label: "짐 옮기기" }, { value: "baseboard", label: "걸레받이" }, { value: "spec", label: "벽지 제조사 · 규격" }, { value: "warranty", label: "하자 보수 기간" }];
 const digits = (v: string) => v.replace(/\D/g, "").slice(0, 10);
 // 서버 한도(quote AMOUNT_MAX)와 같아요. 금액 칸은 11자리까지 받아서, 넘는 값을 몰래 잘라 다른 금액으로 만들지 않고 막아요
 const AMOUNT_MAX = 1_000_000_000;
@@ -39,7 +43,7 @@ const OVER = "10억 원까지 넣을 수 있어요.";
 const UNREAD = "말씀하신 금액을 읽지 못했어요. 금액을 직접 적어 주세요.";
 const money = (v: string) => (v ? Number(v).toLocaleString("ko-KR") : "");
 
-export function QuoteForm({ v, board, now }: { v: VendorVisitV3; board: VendorQuoteBoard; now: string }) {
+export function QuoteForm({ v, board, now, embedded = false, headExtra }: { v: VendorVisitV3; board: VendorQuoteBoard; now: string; /** 요청 흐름 페이지 안에 끼울 때: [가운데 폼 | 오른쪽 보내기 전 확인] */ embedded?: boolean; /** 가운데 머리 오른쪽에 더할 단추 */ headExtra?: ReactNode }) {
   const router = useRouter();
   const toast = useToast();
   const d = board.draft;
@@ -50,9 +54,13 @@ export function QuoteForm({ v, board, now }: { v: VendorVisitV3; board: VendorQu
   const [vat, setVat] = useState<Vat | null>((fixedVat ?? (d?.vat_mode as Vat | null)) ?? null);
   const [days, setDays] = useState(d?.days != null ? String(d.days) : "");
   const [valid, setValid] = useState(d?.valid_until ?? "");
-  const [incl, setIncl] = useState<string[]>([d?.incl_removal ? "removal" : "", d?.incl_waste ? "waste" : "", d?.paper_spec ? "spec" : "", d?.warranty_months ? "warranty" : ""].filter(Boolean));
+  const [incl, setIncl] = useState<string[]>([d?.incl_removal ? "removal" : "", d?.incl_waste ? "waste" : "", d?.incl_moving ? "moving" : "", d?.incl_baseboard ? "baseboard" : "", d?.paper_spec ? "spec" : "", d?.warranty_months ? "warranty" : ""].filter(Boolean));
   const [spec, setSpec] = useState(d?.paper_spec ?? "");
   const [warranty, setWarranty] = useState(d?.warranty_months ? String(d.warranty_months) : "12");
+  const [assistOpen, setAssistOpen] = useState(false);
+  const [dragOn, setDragOn] = useState(false);
+  const [mode, setMode] = useState<"file" | "direct">("file");
+  const [dayOther, setDayOther] = useState(false);
   const [calc, setCalc] = useState<{ amount: number | null; vat: string | null; supply: number | null; vatWon: number | null; total: number | null }>({ amount: d?.entered_amount ?? null, vat: d?.vat_mode ?? null, supply: d?.supply ?? null, vatWon: d?.vat ?? null, total: d?.total ?? null });
   const [err, setErr] = useState<Record<string, string | undefined>>({});
   const [busy, setBusy] = useState<"save" | "send" | null>(null);
@@ -73,6 +81,8 @@ export function QuoteForm({ v, board, now }: { v: VendorVisitV3; board: VendorQu
     valid_until: valid || null,
     incl_removal: incl.includes("removal") ? true : null,
     incl_waste: incl.includes("waste") ? true : null,
+    incl_moving: incl.includes("moving") ? true : null,
+    incl_baseboard: incl.includes("baseboard") ? true : null,
     paper_spec: incl.includes("spec") && spec.trim() ? spec.trim() : null,
     warranty_months: incl.includes("warranty") ? Number(warranty) : null,
   });
@@ -176,83 +186,145 @@ export function QuoteForm({ v, board, now }: { v: VendorVisitV3; board: VendorQu
   }
 
   const due = v.next?.due_at;
+  const checks: [string, string, boolean][] = [
+    ["견적서 파일", files.length ? `${files.length}개` : "—", files.length > 0],
+    ["견적 총액", amount ? won(Number(amount)) : "—", !!amount],
+    ["공사 기간", days ? `${days}일` : "—", !!days],
+    ["유효기간", valid ? dateShort(valid) : "—", !!valid],
+    ["포함 항목", `${incl.length}개`, incl.length > 0],
+  ];
+  const doneN = checks.filter((c) => c[2]).length;
+  // 보내기에 꼭 필요한 칸(서버 · check()와 같아요): 파일 · 총액 · 부가세 · 공사 기간 · 유효기간
+  const missing = [files.length > 0, !!amount && !over, !!vat, !!days, !!valid].filter((ok) => !ok).length;
+  const sendLabel = busy === "send" ? "보내는 중" : missing ? `${missing}개 더 채우면 보낼 수 있어요` : "고객에게 보내기";
+  const sendBtn = (size: "md" | "lg", block = false) => <Button size={size} block={block} onClick={onSend} busy={busy === "send" || uploading} disabled={busy === "save" || missing > 0}>{sendLabel}</Button>;
+  const saveBtn = (size: "md" | "lg", block = false) => <Button size={size} block={block} variant="secondary" onClick={onSave} busy={busy === "save"} disabled={busy === "send"}>{busy === "save" ? "저장하는 중" : "임시 저장"}</Button>;
+  const dayPicked = DAY_PICK.some((o) => o.value === days);
+  const dayMode = dayPicked ? days : days || dayOther ? "other" : null;
+  const modes = (
+    <div className={s.modes} role="tablist" aria-label="견적서 쓰는 방법">
+      <button type="button" role="tab" className={s.mode} aria-selected={mode === "direct"} onClick={() => setMode("direct")}>화면에서 직접 쓰기<small>준비 중</small></button>
+      <button type="button" role="tab" className={s.mode} aria-selected={mode !== "direct"} onClick={() => setMode("file")}>엑셀 · 파일로 보내기</button>
+    </div>
+  );
+  const formBody = mode === "direct" ? <DirectDraft /> : (
+    <>
+      <section className={s.card} aria-labelledby="q-file">
+        <h3 id="q-file" className={s.blockT}>견적서 파일<small>엑셀 · PDF · 사진 · 여러 개 올려도 돼요</small></h3>
+        {files.map((f) => (
+          <div key={f.file_id} className={s.fileRow}>
+            <span className={`${s.ext} ${s[`ext${extOf(f.filename)}`] ?? ""}`} aria-hidden="true">{extOf(f.filename)}</span>
+            <span className={s.fileTx}><b>{f.filename}</b><small className="mj-num">{sizeText(f.size)} · 업로드 완료</small></span>
+            <a className={s.openBtn} href={`/api/files/${enc(f.file_id)}`} target="_blank" rel="noreferrer">열어 보기</a>
+            <button type="button" className={s.x} onClick={() => setFiles((x) => x.filter((y) => y.file_id !== f.file_id))} aria-label={`${f.filename} 빼기`}><Icon name="close" size={16} /></button>
+          </div>
+        ))}
+        <label className={`${s.drop} ${dragOn ? s.dropOn : ""}`} onDragOver={(e) => { e.preventDefault(); setDragOn(true); }} onDragLeave={() => setDragOn(false)} onDrop={(e) => { e.preventDefault(); setDragOn(false); const fl = Array.from(e.dataTransfer.files); if (fl.length) void pick(fl); }}>
+          <input type="file" multiple className={s.dropIn} onChange={(e) => { const fl = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ""; if (fl.length) void pick(fl); }} />
+          <Icon name="upload" size={18} />
+          <span>{uploading ? "올리는 중" : <>파일을 끌어다 놓거나 <b>눌러서 골라요</b></>}</span>
+        </label>
+        {err.files ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.files}</p> : null}
+      </section>
+
+      <section className={s.card} aria-labelledby="q-core">
+        <div className={s.cardH}>
+          <h3 id="q-core" className={s.blockT}>고객 비교용 핵심 정보</h3>
+          <button type="button" className={s.jj} aria-expanded={assistOpen} onClick={() => setAssistOpen((o) => !o)}><span>재재</span>말로 칸 채우기</button>
+        </div>
+        {assistOpen ? <AssistBox hint="견적 내용을 말로 적으면 칸을 채워요." examples={["견적 455만 원, 부가세 포함, 공사 3일, 12/17까지 유효"]} onText={assist} /> : null}
+        <div className={s.two}>
+          <Field ref={amountRef} label={simplified ? "받을 금액" : "견적 총액"} unit="원" num inputMode="numeric" placeholder="0" value={money(amount)} error={hold ?? err.amount} onChange={(e) => { const n = amountDigits(e.target.value); setAmount(n); setHold(null); setErr((x) => ({ ...x, amount: Number(n) > AMOUNT_MAX ? OVER : undefined })); }} />
+          {fixedVat ? (
+            <div className={s.fixed}><span className={s.lab}>부가세</span><b>{VAT_SHOW[fixedVat] ?? VAT_MODE_LABEL[fixedVat]}</b></div>
+          ) : (
+            <div>
+              <Segmented legend="부가세" full options={VAT_ORDER.filter((m) => (board.vat_modes as string[]).includes(m)).map((m) => ({ value: m, label: VAT_SHOW[m] ?? m }))} value={vat} onChange={(x) => { setVat(x as Vat); setErr((e) => ({ ...e, vat: undefined })); }} />
+              {err.vat ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.vat}</p> : null}
+            </div>
+          )}
+          <div>
+            <Segmented legend="공사 기간" full options={[...DAY_PICK, { value: "other", label: "직접" }]} value={dayMode} onChange={(x) => { if (x === "other") { setDayOther(true); setDays(""); } else { setDayOther(false); setDays(x); } setErr((e) => ({ ...e, days: undefined })); }} />
+            {dayMode === "other" ? (
+              <div className={s.dayOther}>
+                <Field ref={daysRef} label="공사 기간 직접" hideLabel unit="일" num inputMode="numeric" placeholder="며칠" value={days} onChange={(e) => { setDays(digits(e.target.value).slice(0, 3)); setErr((x) => ({ ...x, days: undefined })); }} />
+              </div>
+            ) : null}
+            {err.days ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.days}</p> : null}
+          </div>
+          <Segmented legend="하자 보수" full options={WARRANTY} value={warranty} onChange={setWarranty} />
+          <Field ref={validRef} label="견적 유효기간" type="date" min={today} value={valid} error={err.valid} onChange={(e) => { setValid(e.target.value); setErr((x) => ({ ...x, valid: undefined })); }} />
+          <div>
+            <span className={s.lab}>포함했나요?</span>
+            <div className={s.incl} role="group" aria-label="포함했나요?">
+              {INCL.map((o) => {
+                const on = incl.includes(o.value);
+                return <button key={o.value} type="button" className={s.inc} aria-pressed={on} onClick={() => setIncl(on ? incl.filter((x) => x !== o.value) : [...incl, o.value])}><span className={s.box} aria-hidden="true">{on ? <Icon name="check" size={12} /> : null}</span>{o.label}</button>;
+              })}
+            </div>
+          </div>
+        </div>
+        {incl.includes("spec") ? <Field label="벽지 제조사 · 규격" maxLength={60} value={spec} onChange={(e) => setSpec(e.target.value)} /> : null}
+        {err.form ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.form}</p> : null}
+      </section>
+    </>
+  );
+  const side = (
+    <>
+      <div className={s.sideHead}><h2 className={s.sideT}>보내기 전 확인</h2><b className={`${s.progN} mj-num`}>{doneN} / {checks.length}</b></div>
+      <span className={s.prog} aria-hidden="true"><i style={{ width: `${(doneN / checks.length) * 100}%` }} /></span>
+      <ul className={s.checks}>
+        {checks.map(([k, val, ok]) => (
+          <li key={k} className={ok ? s.ok : undefined}><span className={s.circle} aria-hidden="true">{ok ? <Icon name="check" size={10} /> : null}</span><span>{k}</span><b className="mj-num">{val}</b></li>
+        ))}
+      </ul>
+      <div className={s.payBox}>
+        <div className={s.pay}>
+          <span className={s.payL}>고객이 낼 금액</span>
+          <b className={`${s.payN} mj-num`}>{calcFresh && calc.total != null ? won(calc.total) : "—"}</b>
+        </div>
+        {calcFresh && calc.supply != null ? <p className={`${s.paySub} mj-num`}><span>공급가 · 부가세</span>{won(calc.supply)} · {won(calc.vatWon ?? 0)}</p> : null}
+        {v.estimate_total != null ? <p className={`${s.paySub} mj-num`}><span>가견적</span>{won(v.estimate_total)}</p> : null}
+      </div>
+      {board.sent.length ? (
+        <ul className={s.sent}>
+          {board.sent.map((q) => <li key={q.id}><span>{q.sent_at ? `${dateShort(q.sent_at)} 보냄` : "보냄"}</span><b className="mj-num">{q.total != null ? won(q.total) : "—"}</b></li>)}
+        </ul>
+      ) : null}
+      <div className={s.sideFoot}>
+        {due ? <p className={s.deadline}><span>보내는 마감</span><b className="mj-num">{dueText(due, { now, relative: true })}</b></p> : null}
+        <div className={s.webActs}>
+          {sendBtn("md", true)}
+          {saveBtn("md", true)}
+        </div>
+      </div>
+    </>
+  );
+  const phone = (
+    <div className={mode === "direct" ? s.hidden : s.phoneBar}>
+      <BottomBar>
+        {saveBtn("lg")}
+        {sendBtn("lg")}
+      </BottomBar>
+    </div>
+  );
+  if (embedded) {
+    return (
+      <>
+        <FlowCols step={5} title="견적서" extra={<>{headExtra}{modes}</>} right={side} rightLabel="보내기 전 확인">{formBody}</FlowCols>
+        {phone}
+      </>
+    );
+  }
   return (
     <>
-      <Main narrow>
-        <PageHead title="실측 견적서 올리기" crumbs={[{ label: "작업함", href: "/vendor" }, { label: visitTitle(v), href: `/vendor/requests/${enc(v.id)}` }, { label: "실측 견적서" }]} />
-        <Lead title={`${visitTitle(v)} · ${occ(v)}`} sub={[b ? `실측 ${halfDayText(b.day, b.half)}` : null, v.estimate_total != null ? `가견적 ${won(v.estimate_total)}` : null].filter(Boolean).join(" · ")} />
-        {due ? <Small red>{dueText(due, { now })} 올려요 · 실측 + 3일</Small> : null}
-
-        <Group>
-          <Eyebrow as="h2">견적서 파일</Eyebrow>
-          {files.map((f) => (
-            <FileRow
-              key={f.file_id}
-              name={f.filename}
-              size={f.size}
-              action={<Button variant="text" gray onClick={() => setFiles((x) => x.filter((y) => y.file_id !== f.file_id))} aria-label={`${f.filename} 빼기`}>빼기</Button>}
-            />
-          ))}
-          <FileDrop kind="doc" label="견적서 파일 올리기" types="PDF · 엑셀 · 사진" busy={uploading} error={err.files} onFiles={pick} />
-        </Group>
-
-        <AssistBox hint="견적 내용을 말로 적으면 아래 칸을 채워요." examples={["견적 455만 원, 부가세 포함, 공사 3일, 12/17까지 유효"]} onText={assist} />
-        <Group>
-          <Field ref={amountRef} label={simplified ? "받을 금액" : "견적 금액"} unit="원" num inputMode="numeric" value={money(amount)} error={hold ?? err.amount} onChange={(e) => { const n = amountDigits(e.target.value); setAmount(n); setHold(null); setErr((x) => ({ ...x, amount: Number(n) > AMOUNT_MAX ? OVER : undefined })); }} />
-          {fixedVat ? (
-            <Small>{simplified ? "간이과세라 부가세를 따로 붙이지 않아요. 적은 금액이 고객이 보는 금액이에요." : `부가세 ${VAT_MODE_LABEL[fixedVat]}`}</Small>
-          ) : (
-            <>
-              <Segmented legend="부가세" options={(board.vat_modes as Vat[]).map((m) => ({ value: m, label: VAT_MODE_LABEL[m] ?? m }))} value={vat} onChange={(x) => { setVat(x as Vat); setErr((e) => ({ ...e, vat: undefined })); }} />
-              {err.vat ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.vat}</p> : null}
-            </>
-          )}
-          {calcFresh ? (
-            <CalcBox tone="form" lines={[{ terms: [{ n: calc.supply ?? 0, unit: "원", label: "공급가" }, "+", { n: calc.vatWon ?? 0, unit: "원", label: "부가세" }], result: { n: calc.total ?? 0, unit: "원" } }]} />
-          ) : amount && vat ? <Small>잠시 뒤 임시 저장하면 믿집 계산(공급가 · 부가세 · 합계)이 보여요.</Small> : null}
-          <div className={s.two}>
-            <Field ref={daysRef} label="공사 기간" unit="일" num inputMode="numeric" value={days} error={err.days} onChange={(e) => { setDays(digits(e.target.value).slice(0, 3)); setErr((x) => ({ ...x, days: undefined })); }} />
-            <Field ref={validRef} label="유효기간" type="date" min={today} value={valid} error={err.valid} onChange={(e) => { setValid(e.target.value); setErr((x) => ({ ...x, valid: undefined })); }} />
-          </div>
-          {/* CF-40: '칩' 대신 쉬운 말 */}
-          <ChoiceChips
-            multiple
-            legend="포함됐나요? · 고객 비교 화면에 함께 보여요"
-            options={[{ value: "removal", label: "기존 벽지 철거" }, { value: "waste", label: "폐기물 처리" }, { value: "spec", label: "벽지 제조사 · 규격" }, { value: "warranty", label: "하자 보수 기간" }]}
-            value={incl}
-            onChange={setIncl}
-          />
-          {incl.includes("spec") || incl.includes("warranty") ? (
-            <div className={s.two}>
-              {incl.includes("spec") ? <Field label="벽지 제조사 · 규격" maxLength={60} value={spec} onChange={(e) => setSpec(e.target.value)} /> : null}
-              {incl.includes("warranty") ? <SelectField label="하자 보수" options={WARRANTY} value={warranty} onChange={(e) => setWarranty(e.target.value)} /> : null}
-            </div>
-          ) : null}
-        </Group>
-        {/* CF-38: '버전' 대신 쉬운 말 */}
-        <Small>다시 올리면 고객에게 새 견적서가 보여요. 고객이 확정한 견적서는 바뀌지 않아요.</Small>
-        {err.form ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.form}</p> : null}
-
-        {board.sent.length ? (
-          <Group flush>
-            <Eyebrow as="h2">보낸 견적서</Eyebrow>
-            <Rows label="보낸 견적서">
-              {board.sent.map((q) => (
-                <Row
-                  key={q.id}
-                  label={q.sent_at ? `${dateShort(q.sent_at)}에 보냄` : "보냄"}
-                  sub={[q.days ? `공사 ${q.days}일` : null, q.valid_until ? `${dateShort(q.valid_until)}까지 유효` : null].filter(Boolean).join(" · ") || undefined}
-                  value={q.total != null ? won(q.total) : "—"}
-                />
-              ))}
-            </Rows>
-          </Group>
-        ) : null}
+      <Main>
+        <div className={s.grid}>
+          <div className={s.main}>{modes}{formBody}</div>
+          <aside className={`${s.card} ${s.sideCard}`} aria-label="보내기 전 확인">{side}</aside>
+        </div>
       </Main>
-      <BottomBar>
-        <Button size="lg" variant="secondary" onClick={onSave} busy={busy === "save"} disabled={busy === "send"}>{busy === "save" ? "저장하는 중" : "임시 저장"}</Button>
-        <Button size="lg" onClick={onSend} busy={busy === "send" || uploading} disabled={busy === "save"}>{busy === "send" ? "보내는 중" : "고객에게 보내기"}</Button>
-      </BottomBar>
+      {phone}
     </>
   );
 }

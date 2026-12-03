@@ -31,8 +31,8 @@ type Detail = Schemas["VendorDetailOut"];
 type Reviews = Schemas["ReviewPageOut"];
 type Act = (key: string, fn: () => Promise<unknown>, said?: string) => Promise<void>;
 /** grade: 벽지(도배만, ?grade=) · photo: 처음 크게 볼 시공 사례(1부터, ?photo=). 옛 업체 화면 주소에서 넘어와요(#237 리뷰) */
-export type VendorOpen = { vendorId: string; trade: "dobae" | "mokgong"; grade?: "basic" | "economy" | null; photo?: number | null; sort?: "low" | null } | null;
-const TRADE_WORD = { dobae: "도배", mokgong: "목공" } as const;
+export type VendorOpen = { vendorId: string; trade: "dobae" | "mokgong" | "floor" | "tile"; grade?: "basic" | "economy" | null; photo?: number | null; sort?: "low" | null } | null;
+const TRADE_WORD = { dobae: "도배", mokgong: "목공", floor: "마루", tile: "타일" } as const;
 
 export function VendorDialog({ pid, open, onClose, busy, act, pick }: { pid: string; open: VendorOpen; onClose: () => void; busy: string | null; act: Act; pick: PickState }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -89,15 +89,16 @@ export function VendorDialog({ pid, open, onClose, busy, act, pick }: { pid: str
   // 보드 줄과 같은 규칙(#220 리뷰): 확정 · 실측 요청 · 남은 칸에 따라 담기 · 빼기를 막아요
   const can = open ? pickRule({ vendor_id: open.vendorId, shortlisted: picked }, pick) : { add: false, remove: false };
   const shut = open && pick.live.has(open.vendorId) ? "실측 요청한 업체예요" : pick.locked ? `${TRADE_WORD[t]} 업체를 확정했어요` : !picked && !can.add ? "3곳을 다 담았어요" : null;
-  // 도배는 v3 가견적(보드 · 목록과 같은 값). 서버가 v3를 도배만 세서 목공은 목록과 같은 기존 가견적(estimate)을 써요
-  const est = t === "dobae" ? v?.estimate_v3 ?? null : null;
-  const mok = t === "mokgong" ? v?.estimate ?? null : null;
+  // 도배 · 목공(#290)은 v3 가견적(보드 · 목록과 같은 값). 마루 · 타일 · v3 단가가 없는 목공 업체는 목록과 같은 기존 가견적(estimate)
+  const est = t === "dobae" || t === "mokgong" ? v?.estimate_v3 ?? null : null;
+  const mok = t !== "dobae" && !est ? v?.estimate ?? null : null;
+  const nope = t === "mokgong" ? "이 일은 안 해요" : "이 벽지는 안 해요";
   // 고른 벽지를 업체가 안 하면 금액 · 비교 · 줄을 숨기고 담기를 막아요(옛 업체 화면과 같은 규칙, #237 리뷰)
   const vv = v ? vendorView(v, t) : null;
   const shownGrade = v?.grade ?? grade ?? "basic";
-  const lines = est && vv?.state === "ok" ? estimateLines(est.lines, shownGrade) : null;
+  const lines = est && vv?.state === "ok" ? estimateLines(est.lines, shownGrade, t === "mokgong" ? "mokgong" : "dobae") : null;
   // %는 보여 준 벽지 기준이에요. 기준 금액은 같은 벽지일 때만(서버 standard_total은 공사 벽지 기준), 다르면 어느 벽지로 견줬는지만 알려요
-  const basis = est ? compareBasis(shownGrade, baseGrade, v?.standard_total ?? null) : null;
+  const basis = est ? (t === "mokgong" ? v?.standard_total ?? null : compareBasis(shownGrade, baseGrade, v?.standard_total ?? null)) : null;
   const cmp = compareText(est?.vs_standard_pct) ?? "";
   const compareLine = basis != null ? `${cmp} · 기준 ${TRADE_WORD[t]} 시장 단가 ${won(basis)}` : cmp.replace("표준견적서", `${shownGrade === "economy" ? "합지" : "실크"} 시장 단가`);
   const pr = v?.profile;
@@ -136,9 +137,9 @@ export function VendorDialog({ pid, open, onClose, busy, act, pick }: { pid: str
                       <span className={s.note}>{TRADE_WORD[t]} 가견적 · 부가세 포함</span>
                       {mok ? <b className="mj-num">{won(mok.total)}</b>
                         : vv?.state === "ok" && est ? <b className="mj-num">{won(est.total)}</b>
-                        : <b>{vv?.state === "paper_unsupported" ? "이 벽지는 안 해요" : "가견적 준비 중"}</b>}
+                        : <b>{vv?.state === "paper_unsupported" ? nope : "가견적 준비 중"}</b>}
                       {vv?.state === "ok" && est?.vs_standard_pct != null ? <span className={s.note}>{compareLine}</span> : null}
-                      {vv?.state === "no_estimate" ? <span className={s.note}>업체가 단가를 확인하면 보여요</span> : null}
+                      {vv?.state === "no_estimate" ? <span className={s.note}>업체 단가로 이 집 가견적을 만들 수 있으면 보여요</span> : null}
                     </div>
                   </div>
                   <dl className={s.vdRows}>
@@ -177,9 +178,9 @@ export function VendorDialog({ pid, open, onClose, busy, act, pick }: { pid: str
                 ) : null}
                 {mok ? (
                   <details className={s.card}>
-                    <summary className={s.site}>목공 가견적 줄 보기 · 업체 단가 × 믿집 수량</summary>
+                    <summary className={s.site}>{TRADE_WORD[t]} 가견적 줄 보기 · 업체 단가 × 믿집 수량</summary>
                     <QuoteLines lines={mok.lines.map((l) => ({ key: l.key, name: l.name, note: l.included_in_name ? `${l.included_in_name}에 포함` : undefined, qty: l.qty, unit: l.unit, unitPrice: l.unit_price, amount: l.included_in ? null : l.amount }))}
-                      totals={{ supply: mok.supply, vat: mok.vat, total: mok.total }} vatSplit caption={`${name} 목공 가견적 줄`} />
+                      totals={{ supply: mok.supply, vat: mok.vat, total: mok.total }} vatSplit caption={`${name} ${TRADE_WORD[t]} 가견적 줄`} />
                   </details>
                 ) : null}
                 {v.profile.portfolio.length ? (
@@ -232,7 +233,7 @@ export function VendorDialog({ pid, open, onClose, busy, act, pick }: { pid: str
                   setV((x) => (x ? { ...x, shortlisted: !picked } : x));
                   setSaid(picked ? "뺐어요." : "담았어요. 창을 닫고 실측 칸에서 날짜를 골라요.");
                 }, `${TRADE_WORD[t]} ${name}${picked ? " 뺐어요" : " 담았어요"}`)}>
-                {shut ?? (picked ? "빼기" : vv.state === "paper_unsupported" ? "이 벽지는 안 해요" : vv.state === "blocked_retry" ? "두 번 답이 없어 더 요청할 수 없어요" : "담기")}
+                {shut ?? (picked ? "빼기" : vv.state === "paper_unsupported" ? nope : vv.state === "blocked_retry" ? "두 번 답이 없어 더 요청할 수 없어요" : "담기")}
               </Button>
             ) : null}
           </div>

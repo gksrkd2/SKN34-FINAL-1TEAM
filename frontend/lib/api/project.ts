@@ -90,8 +90,8 @@ function bandOf(id: string, item: ApiProjectItem | undefined): Pick<ProjectShell
     if (v.next.who === "customer" && CUSTOMER_NEXT[v.next.kind]) {
       const href = v.next.kind === "pick" || v.next.kind === "proposal" ? `/projects/${id}/visits/${seg(v.visit_id)}` : v.next.kind === "confirm" ? `/projects/${id}/quotes` : `/projects/${id}/visits`;
       // 업체 공정을 주소에 붙여 그 공정 탭 보드로 가요(#234 리뷰)
-      // 목공 견적서 확정은 아직 준비 중이라(#206) '확정'을 말하지 않아요
-      const what = v.next.kind === "confirm" && v.trade === "mokgong" ? "견적서 도착" : CUSTOMER_NEXT[v.next.kind];
+      // 목공 · 마루 · 타일 견적서 확정은 아직 준비 중이라(#206) '확정'을 말하지 않아요
+      const what = v.next.kind === "confirm" && (v.trade === "mokgong" || v.trade === "floor" || v.trade === "tile") ? "견적서 도착" : CUSTOMER_NEXT[v.next.kind];
       todo.push({ label: `${v.vendor_name} ${what}`, href: withTrade(href, v.trade), due, trade: v.trade });
     } else if (v.next.who === "vendor" && VENDOR_NEXT[v.next.kind]) {
       waiting.push({ label: `${v.vendor_name} ${VENDOR_NEXT[v.next.kind]}`, due, trade: v.trade });
@@ -99,8 +99,8 @@ function bandOf(id: string, item: ApiProjectItem | undefined): Pick<ProjectShell
   }
   const linkOf = (link: string | null | undefined, trade: string | null | undefined) => { const h = safeHref(link); return h ? withTrade(h, trade) : undefined; };
   if (!todo.length && item?.todo) todo.push({ label: item.todo.action || item.todo.text, href: linkOf(item.todo.link, item.todo.trade), trade: item.todo.trade ?? undefined });
-  // 공정마다 지금 칸(#203). 목공 → 도배 → 바닥 공사 순서로
-  const order = ["mokgong", "dobae", "floor"];
+  // 공정마다 지금 칸(#203). 목공 → 타일 → 마루 → 도배 공사 순서로
+  const order = ["mokgong", "tile", "floor", "dobae"];
   const tracks = [...(item?.trade_steps ?? [])]
     .sort((a, b) => order.indexOf(a.trade) - order.indexOf(b.trade))
     .map((t) => ({
@@ -127,7 +127,7 @@ export const getProjectShell = cache(async (id: string): Promise<ProjectShell | 
   const [p, list] = await Promise.all([getMyProject(id), listMyProjects().catch(() => [] as ApiProjectItem[])]);
   if (!p) return null;
   const item = list.find((x) => x.id === p.id);
-  const trades = (["dobae", "mokgong"] as const).filter((t) => p.trades[t]);
+  const trades = (["dobae", "mokgong", "floor", "tile"] as const).filter((t) => p.trades[t]);
   const h = p.home ?? null;
   const cond: Condition | null = h
     ? { scope: h.scope, spaces: h.spaces, faces: h.faces, area_m2: String(h.area_m2), area_basis: h.area_basis, grade: h.grade, occupied: h.occupied }
@@ -137,9 +137,9 @@ export const getProjectShell = cache(async (id: string): Promise<ProjectShell | 
   const band = bandOf(p.id, item);
   const sub: number | null = null; // 8칸(공사 · 완료 포함)이라 실측 뒤 작은 단계를 따로 그리지 않아요(#203)
   return {
-    id: p.id, name: projectName(h?.emd ?? p.emd ?? item?.emd, p.region, trades), region: p.region, locked: p.locked,
+    id: p.id, name: projectName(h?.emd ?? p.emd ?? item?.emd, p.region, trades, h?.title ?? item?.title), region: p.region, locked: p.locked,
     home: h, cond, budgetWon: h?.budget_won ?? p.budget_won ?? null, ...band, sub, mock: false,
-    shortName: `${(h?.emd ?? p.emd ?? item?.emd) || p.region.split(" ").at(-1) || p.region} 아파트`,
+    shortName: (h?.title ?? item?.title)?.trim() || `${(h?.emd ?? p.emd ?? item?.emd) || p.region.split(" ").at(-1) || p.region} 아파트`,
   };
 });
 

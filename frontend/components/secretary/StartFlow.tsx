@@ -145,7 +145,7 @@ export function StartFlow({ regions, today, member, mock }: { regions: Region[];
           <div className={s.row}><Button size="sm" onClick={() => { add("me", "업체 볼게요"); void vendors(); }}>그대로 업체 볼게요</Button></div></>);
         return;
       }
-      await say(<><p><b>표준견적서</b>가 나왔어요. 공공 기준 단가로 믿집이 계산한 참고 금액이에요. 업체 견적이 아니에요.</p>
+      await say(<><p><b>표준견적서</b>가 나왔어요. 실제 업체 견적서에서 가장 흔한 단가(시장 단가)로 믿집이 계산한 참고 금액이에요. 업체 견적이 아니에요.</p>
         <div className={s.card}>
           <h4>표준견적서 · {toPy(x.area)} {x.grade === "economy" ? "합지" : "실크"}{x.scope === "partial" ? ` · ${scopeText(x)}` : ""}</h4>
           <div className={`${s.big} mj-num`}>{won(got.total)}</div>

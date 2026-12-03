@@ -1,5 +1,6 @@
 // 공사 한 건(V23 v_job, D25 A): 상태 · 공사 날짜 · 견적서 · 추가 금액 · 동 · 호수 · 연락처(채팅) · 기록을 한곳에서.
 // 추가 금액 올리기(?step=extra, V12) · 공사 끝 알리기(?step=done, V13, CF-23)로 이어져요. 금액 · 날은 API 값 그대로예요.
+import { Fragment } from "react";
 import { Main, PageHead } from "@/components/site/Frame";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { BottomBar } from "@/components/ui/BottomBar";
@@ -26,7 +27,8 @@ function jobState(j: JobV3): { tone: BadgeTone; label: string } {
   return { tone: "now", label: "공사 날짜 올리기" };
 }
 
-export function JobView({ job, log, now }: { job: JobV3; log: VendorJobLog; now: string }) {
+export function JobView({ job, log, now, embedded = false, base }: { job: JobV3; log: VendorJobLog; now: string; /** 요청 흐름 페이지 안에 끼울 때: 머리 · Main 없이 */ embedded?: boolean; /** 이 공사로 돌아올 주소(흐름 페이지) */ base?: string }) {
+  const Wrap = embedded ? Fragment : Main;
   const v = job.visit;
   const st = jobState(job);
   const days = job.work_days.length ? job.work_days : job.proposal?.days ?? [];
@@ -39,11 +41,11 @@ export function JobView({ job, log, now }: { job: JobV3; log: VendorJobLog; now:
   const working = job.status === "fixing" || (job.dates_state === "scheduled" && !job.done_posted_at && !job.work_done_on && job.status !== "done");
   // 진행 사진은 서버와 같은 조건: 공사 중 · 남은 일이고 첫 공사일부터(쉬는 날 · 날짜 바꾸는 중에도)
   const canProgress = (job.status === "scheduled" || job.status === "fixing") && !!job.start_date && dateSeoul(now) >= job.start_date && !(job.status === "scheduled" && job.done_posted_at);
-  const href = `/vendor/jobs/${enc(job.deal_id)}`;
+  const href = base ?? `/vendor/jobs/${enc(job.deal_id)}`;
   return (
     <>
-      <Main narrow>
-        <PageHead title="공사 한 건" crumbs={[{ label: "작업함", href: "/vendor?tab=jobs" }, { label: visitTitle(v) }]} />
+      <Wrap>
+        {embedded ? null : <PageHead title="공사 한 건" crumbs={[{ label: "작업함", href: "/vendor?tab=jobs" }, { label: visitTitle(v) }]} />}
         <Group>
           <Badge tone={st.tone}>{st.label}</Badge>
           <h2 className={s.jt}>{visitTitle(v)} · {occ(v)}</h2>
@@ -63,7 +65,7 @@ export function JobView({ job, log, now }: { job: JobV3; log: VendorJobLog; now:
             <Row
               label="추가 금액"
               sub={items.length ? [okN ? `승인 ${okN}건` : null, waitN ? `기다림 ${waitN}건` : null].filter(Boolean).join(" · ") || `${items.length}건` : "아직 없어요"}
-              value={job.extras.ok.total ? won(job.extras.ok.total) : "—"}
+              value={job.extras.ok.total ? won(job.extras.ok.total) : undefined}
             />
             {job.thread_id ? <Row label="동 · 호수 · 연락처" sub="고객이 채팅으로 알려 줘요" href={`/chat/${enc(job.thread_id)}`} /> : null}
           </Rows>
@@ -88,6 +90,9 @@ export function JobView({ job, log, now }: { job: JobV3; log: VendorJobLog; now:
             <Small>고객이 체크한 그대로예요. 안 된 것은 채팅으로 물어봐 주세요.</Small>
           </Group>
         ) : null}
+        {job.done_posted_at || job.work_done_on || job.status === "done" ? (
+          <Button size="lg" variant="secondary" href={`${href}?step=final`}>최종견적서 올리기</Button>
+        ) : null}
         {job.status !== "fixing" && (job.done_posted_at || job.work_done_on) ? (
           <Notice tone="info">공사 끝을 알렸어요. 고객이 확인하면 공사가 끝나요{job.auto_done_at ? ` · 확인이 없으면 ${dateShort(job.auto_done_at)}에 저절로 끝나요` : ""}.</Notice>
         ) : null}
@@ -99,9 +104,9 @@ export function JobView({ job, log, now }: { job: JobV3; log: VendorJobLog; now:
             </Rows>
           </Group>
         ) : null}
-      </Main>
+      </Wrap>
       {working ? (
-        <BottomBar>
+        <BottomBar note={!job.can_finish && days.length ? "공사 끝은 마지막 공사일부터 알릴 수 있어요" : undefined}>
           <Button size="lg" variant="secondary" href={`${href}?step=extra`}>추가 금액 올리기</Button>
           <Button size="lg" href={`${href}?step=done`} disabled={!job.can_finish}>공사 끝 알리기</Button>
         </BottomBar>

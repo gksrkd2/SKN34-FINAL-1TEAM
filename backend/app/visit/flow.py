@@ -45,10 +45,16 @@ from app.visit.models import (
     VisitWindow,
 )
 from app.visit.schemas import (
+    BatchErrorOut,
     BoardRowOut,
     BookedOut,
     ChangeOut,
     FailedOut,
+    OneDayOut,
+    OneDayPickOut,
+    PickBatchIn,
+    PickBatchOut,
+    PickBatchRowOut,
     PickOut,
     ProposeIn,
     ShortlistIn,
@@ -58,6 +64,9 @@ from app.visit.schemas import (
     VendorScheduleOut,
     VendorSlotIn,
     VendorVisitStateOut,
+    VisitBatchIn,
+    VisitBatchOut,
+    VisitBatchRowOut,
     VisitCreateIn,
     VisitCreateOut,
     VisitedIn,
@@ -313,6 +322,8 @@ async def add_shortlist(
     cards = await svc._cards(s, p, std, lines, data.trade, [data.vendor_id], data.grade)
     card = cards[data.vendor_id]
     if card.state != "ok":
+        if card.state == "paper_unsupported" and data.trade == "mokgong":
+            raise app_error(card.state, "이 업체는 고른 목공 일을 하지 않아요.")
         raise app_error(card.state)
     free = [n for n in range(1, SLOTS + 1) if n not in svc._used_slots(actives, live)]
     if not free:
@@ -1352,4 +1363,86 @@ async def vendor_schedule(
         end=end,
         capacity=await svc.capacity_of(s, vendor.id),
         items=await svc.vendor_slots(s, vendor.id, start, end),
+    )
+
+
+# ---- 묶음(12/2 #286): 한 번 누르면 같이 보내고, 안 되는 줄은 그 줄만 알린다 ----
+
+
+def _row_error(e: AppError) -> BatchErrorOut:
+    return BatchErrorOut(code=e.code, message=e.message)
+
+
+async def request_batch(
+    s: AsyncSession, user: User, project_id: uuid.UUID, data: VisitBatchIn, now: datetime
+) -> VisitBatchOut:
+    """실측 요청 묶음: 공정마다 request를 그대로 부른다(공정마다 commit). 공정 하나가 통째로 안 되면
+    (409 · 400 · 404) 그 공정 줄에 error만 남기고 다음 공정을 보낸다. 남의 공사는 보내기 전에 통째로 404."""
+    await project_service.get_for(s, user, project_id)
+    rows: list[VisitBatchRowOut] = []
+    for item in data.items:
+        try:
+            r = await request(s, user, project_id, item, now)
+            rows.append(VisitBatchRowOut(trade=item.trade, created=r.created, failed=r.failed))
+        except AppError as e:
+            await s.rollback()
+            # rollback은 세션에 읽은 user까지 비워요. 다음 줄이 user.id를 읽다 500이 나지 않게 다시 읽어요
+            await s.refresh(user)
+            if e.status in (401, 403):
+                raise
+            rows.append(VisitBatchRowOut(trade=item.trade, error=_row_error(e)))
+    return VisitBatchOut(rows=rows)
+
+
+async def pick_batch(
+    s: AsyncSession, user: User, project_id: uuid.UUID, data: PickBatchIn, now: datetime
+) -> PickBatchOut:
+    """실측 날짜 묶음 수락: 요청마다 pick을 그대로 부른다(요청마다 commit). 그 사이 업체가 바꿔 409가 나면
+    그 줄만 error로 돌려주고 나머지는 그대로 수락. 남의 공사는 수락 전에 통째로 404, 없는 요청은 그 줄만 404."""
+    await project_service.get_for(s, user, project_id)
+    rows: list[PickBatchRowOut] = []
+    for item in data.items:
+        try:
+            out = await pick(
+                s, user, project_id, item.visit_id, SlotIn(day=item.day, half=item.half), now
+            )
+            rows.append(PickBatchRowOut(visit_id=item.visit_id, result=out))
+        except AppError as e:
+            await s.rollback()
+            # rollback은 세션에 읽은 user까지 비워요. 다음 줄이 user.id를 읽다 500이 나지 않게 다시 읽어요
+            await s.refresh(user)
+            if e.status in (401, 403):
+                raise
+            rows.append(PickBatchRowOut(visit_id=item.visit_id, error=_row_error(e)))
+    return PickBatchOut(rows=rows)
+
+
+async def one_day(s: AsyncSession, user: User, project_id: uuid.UUID, now: datetime) -> OneDayOut:
+    """하루에 몰기 제안(12/2 7A): 업체가 되는 날을 보낸 요청(offered)마다 고를 수 있는 반나절을 모아
+    calc.slots.one_day로 하루를 고른다. 사는 집이면 실측 날을 하루로 모으는 게 부담이 적어요(제안만)."""
+    p = await project_service.get_for(s, user, project_id)
+    today = svc.today_of(now)
+    rows = await repo.of_project(s, p.id, None)
+    offered = [v for v in rows if v.status == "offered"]
+    # 이 집에서 이미 잡힌 반나절은 빼요(_no_same_half와 같은 규칙: 한 집에 같은 반나절은 한 업체만)
+    held = await repo.holds_of_visits(s, [v.id for v in rows])
+    taken = {(h.day, h.half) for h in held.values()}
+    offers = {}
+    for v in offered:
+        view = await svc.pick_view(s, user, p.id, v.id, now)
+        offers[v.id] = [
+            (d.day, h) for d in view.days if d.day > today for h in slots.HALVES if getattr(d, h)
+        ]
+    got = slots.one_day(offers, taken)
+    if got is None:
+        return OneDayOut(day=None, picks=[], left=[])
+    day, halves = got
+    by = {v.id: v for v in offered}
+    return OneDayOut(
+        day=day,
+        picks=[
+            OneDayPickOut(visit_id=k, trade=by[k].trade, vendor_name=by[k].vendor_name, half=h)
+            for k, h in halves.items()
+        ],
+        left=[v.vendor_name for v in offered if v.id not in halves],
     )

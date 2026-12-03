@@ -1,0 +1,178 @@
+/* 실측 요청 한 건 = 한 페이지(시안 11-30): [왼쪽 요청 정보 · 세로 단계 | 가운데 지금 할 일 | 오른쪽 확인 칸] */
+.shell { display: flex; flex-direction: column; min-width: 0; background: var(--mj-bg); }
+.side { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: var(--mj-surface); border-bottom: 1px solid var(--mj-line); min-width: 0; }
+.crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.crumbs a { color: var(--mj-text-mute); text-decoration: none; }
+.crumbs a:hover { text-decoration: underline; }
+.crumbs b { color: var(--mj-text-sub); font-weight: var(--mj-weight-semibold); }
+.title { margin: 0; font-size: var(--mj-type-title); font-weight: var(--mj-weight-heavy); color: var(--mj-text); line-height: 1.3; }
+.sub { margin: 2px 0 0; font-size: var(--mj-type-caption); color: var(--mj-text-sub); }
+.kv { margin: 0; padding: 8px 10px; border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); }
+.kv div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: var(--mj-type-caption); }
+.kv dt { flex: none; color: var(--mj-text-mute); }
+.kv dd { margin: 0; text-align: right; color: var(--mj-text); font-weight: var(--mj-weight-semibold); }
+.chatBtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--mj-line); border-radius: var(--mj-radius-btn); background: var(--mj-surface); color: var(--mj-text); font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); text-decoration: none; }
+.chatBtn:hover { background: var(--mj-surface-sub); }
+.stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+/* 세로 단계: 점 + 이름 + 한 줄(지금 단계는 기한 빨강). 지난 · 지금 단계를 누르면 그 아래 펼쳐요 */
+.steps { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.steps li { position: relative; }
+.stepBtn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px 8px; border: 0; border-radius: var(--mj-radius-field); background: transparent; font: inherit; text-align: left; color: inherit; }
+button.stepBtn, a.stepBtn { cursor: pointer; text-decoration: none; }
+button.stepBtn:hover, a.stepBtn:hover { background: var(--mj-surface-sub); }
+.dot { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: var(--mj-type-caption); font-weight: var(--mj-weight-bold); background: var(--mj-surface-sub); color: var(--mj-text-mute); }
+.stepT { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.stepT b { font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); color: var(--mj-text-mute); }
+.stepT small { font-size: var(--mj-type-caption); color: var(--mj-text-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.done .dot { background: var(--mj-badge-ok-bg); color: var(--mj-badge-ok-fg); }
+.done .stepT b { color: var(--mj-text); }
+.now .stepBtn { background: var(--mj-primary-weak); }
+.now button.stepBtn:hover, .now a.stepBtn:hover { background: var(--mj-primary-weak); }
+.now .dot { background: var(--mj-primary); color: var(--mj-on-primary); }
+.now .stepT b { color: var(--mj-primary); font-weight: var(--mj-weight-bold); }
+.stepT small.stepDue { color: var(--mj-danger); font-weight: var(--mj-weight-semibold); }
+.off { opacity: 0.45; }
+.picked .stepBtn { box-shadow: inset 0 0 0 1.5px var(--mj-primary); }
+.detailRows { margin: 2px 0 6px 38px; padding: 6px 8px; border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); }
+.detailRows div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: var(--mj-type-caption); }
+.detailRows dt { flex: none; color: var(--mj-text-mute); }
+.detailRows dd { margin: 0; text-align: right; color: var(--mj-text); font-weight: var(--mj-weight-semibold); overflow-wrap: anywhere; }
+
+/* 가운데 | 오른쪽 */
+.cols { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; min-height: 0; }
+.center { display: flex; flex-direction: column; gap: 12px; padding: 16px; min-width: 0; }
+.stageHead { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 36px; }
+.stepNo { font-size: var(--mj-type-caption); font-weight: var(--mj-weight-bold); color: var(--mj-primary); letter-spacing: 0.02em; }
+.stageT { margin: 0; font-size: var(--mj-type-title-s); font-weight: var(--mj-weight-heavy); color: var(--mj-text); }
+.stageX { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.right { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: var(--mj-surface); border-top: 1px solid var(--mj-line); min-width: 0; }
+
+/* 카드(가운데) */
+.card { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); min-width: 0; }
+.wait { max-width: 640px; }
+.waitT { margin: 0; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.big { font-size: var(--mj-type-title); font-weight: var(--mj-weight-heavy); color: var(--mj-text); }
+.rows { margin: 0; border-top: 1px solid var(--mj-line-soft); }
+.rows div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--mj-line-soft); font-size: var(--mj-type-label); }
+.rows dt { color: var(--mj-text-mute); }
+.rows dd { margin: 0; color: var(--mj-text); font-weight: var(--mj-weight-semibold); }
+.act { align-self: flex-start; display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: var(--mj-radius-btn); background: var(--mj-primary); color: var(--mj-on-primary); font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); text-decoration: none; }
+.againBtn { min-height: 36px; padding: 0 14px; border: 1px solid var(--mj-line); border-radius: var(--mj-radius-btn); background: var(--mj-surface); color: var(--mj-text); font: inherit; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); cursor: pointer; }
+.againBtn:hover { background: var(--mj-surface-sub); }
+
+/* 웹: 머리 아래를 꽉 채우는 세 칸. 칸마다 안에서만 넘쳐요 */
+@media (min-width: 1024px) {
+  .shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); height: calc(100dvh - var(--mj-header-h)); overflow: hidden; }
+  .side { border-bottom: 0; border-right: 1px solid var(--mj-line); overflow-y: auto; padding: 18px 16px; }
+  .chatBtn { margin-top: auto; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; height: 100%; }
+  .cols.one { grid-template-columns: minmax(0, 1fr); }
+  .center { padding: 18px 24px; overflow-y: auto; }
+  .right { border-top: 0; border-left: 1px solid var(--mj-line); overflow-y: auto; padding: 18px 20px; }
+}
+/* 시안 11-30 b: 왼쪽 요약은 글 줄, 지난 단계는 초록 줄로 잇기 */
+.lines { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: var(--mj-type-caption); color: var(--mj-text-sub); }
+/* 시안 11-30 c: 왼쪽 칸 깔끔하게 — 요약 글은 한 덩어리, 단계는 작은 점 + 끊김 없는 세로 줄 */
+.sideHead { display: flex; flex-direction: column; gap: 4px; }
+.sideHead .crumbs { margin-bottom: 4px; }
+.lines { gap: 1px; line-height: 1.45; }
+.side { gap: 16px; }
+.steps { gap: 0; }
+.steps li:not(:last-child)::after { content: ""; position: absolute; left: 18px; top: 22px; bottom: -22px; border-left: 2px solid var(--mj-line); z-index: 0; }
+.steps li.done:not(:last-child)::after { border-color: var(--mj-ok); }
+.stepBtn { position: relative; z-index: 1; gap: 10px; min-height: 44px; padding: 5px 9px; background: transparent; }
+.dot { position: relative; z-index: 1; width: 20px; height: 20px; font-size: 11px; background: var(--mj-surface-sub); box-shadow: 0 0 0 3px var(--mj-surface); }
+.done .dot { background: var(--mj-badge-ok-bg); color: var(--mj-ok); }
+.now .dot { box-shadow: 0 0 0 3px var(--mj-primary-weak); }
+.stepT b { font-size: var(--mj-type-label); }
+.stepT small { font-size: 12px; }
+.now .stepBtn { border-radius: var(--mj-radius-field); }
+/* 시안 11-30 d: 글 줄 정돈 · 링크 밑줄 없음 · 초록 줄은 마친 단계 사이에만 */
+.steps a, .steps a:hover, .steps a:focus { text-decoration: none; }
+.sideHead { gap: 6px; }
+.title { font-size: var(--mj-type-title); letter-spacing: -0.02em; }
+.lines { gap: 2px; line-height: 1.6; font-size: var(--mj-type-label); color: var(--mj-text-sub); }
+.side { gap: 20px; }
+.stepBtn { min-height: 46px; padding: 6px 10px; gap: 12px; }
+.stepT { gap: 1px; line-height: 1.3; }
+.stepT b { font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.stepT small { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.todo .stepT b, .off .stepT b { font-weight: var(--mj-weight-regular); color: var(--mj-text-mute); }
+.now .stepT b { color: var(--mj-primary); }
+.now .stepBtn { padding-block: 10px; border-radius: 12px; }
+.steps li:not(:last-child)::after { left: 19px; top: 24px; bottom: -24px; border-left-width: 2px; border-color: var(--mj-line); }
+.steps li.done:not(:last-child)::after { border-color: var(--mj-line); }
+.steps li.done:has(+ li.done)::after { border-color: var(--mj-ok); }
+/* 시안 11-30 e: 왼쪽 칸 바탕을 연한 회색으로 */
+.side { background: var(--mj-surface-sub); }
+.dot { box-shadow: 0 0 0 3px var(--mj-surface-sub); }
+.todo .dot, .off .dot { background: var(--mj-surface); }
+.now .dot { box-shadow: 0 0 0 3px var(--mj-primary-weak); }
+.side { background: var(--mj-gray-100); }
+.dot { box-shadow: 0 0 0 3px var(--mj-gray-100); }
+/* 시안 11-30 f: 지난 단계 보기 — 맨 위 '지금은' 띠 · 완료 배지 · 값 카드. 왼쪽 단계는 줄 없이, 보는 단계는 흰 카드 */
+.nowBar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--mj-line); font-size: var(--mj-type-caption); color: var(--mj-text-mute); max-width: 920px; }
+.nowBar b { color: var(--mj-primary); font-weight: var(--mj-weight-bold); }
+.nowDue { font-style: normal; color: var(--mj-danger); font-weight: var(--mj-weight-semibold); }
+.backNow { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 12px; border: 1px solid var(--mj-line); border-radius: var(--mj-radius-btn); background: var(--mj-surface); color: var(--mj-text); font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); text-decoration: none; }
+.backNow:hover { background: var(--mj-surface-sub); }
+.doneTag { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: 6px; background: var(--mj-badge-ok-bg); color: var(--mj-badge-ok-fg); font-size: var(--mj-type-caption); font-weight: var(--mj-weight-bold); }
+.viewCard { display: flex; flex-direction: column; gap: 14px; max-width: 920px; padding: 20px 22px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); }
+.viewTop { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.viewTx { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.viewL { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.viewBig { font-size: var(--mj-size-28); font-weight: var(--mj-weight-heavy); color: var(--mj-text); line-height: 1.2; }
+.viewLink { flex: none; font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); color: var(--mj-link); text-decoration: none; }
+.viewLink:hover { text-decoration: underline; }
+.viewBoxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.viewBoxes div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); }
+.viewBoxes span { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.viewBoxes b { font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.viewNote { margin: 0; padding: 10px 12px; border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); font-size: var(--mj-type-label); color: var(--mj-text-sub); }
+.steps { gap: 4px; }
+.steps li:not(:last-child)::after, .steps li.done:has(+ li.done)::after { content: none; }
+.picked .stepBtn { background: var(--mj-surface); box-shadow: 0 0 0 1px var(--mj-line), 0 1px 3px rgb(0 0 0 / 0.06); border-radius: 12px; }
+@media (max-width: 599px) { .viewBoxes { grid-template-columns: minmax(0, 1fr); } }
+/* 시안 11-30 g: 제목 + 집 상태 배지 · 세 칸 요약 · 단계 사이 줄 다시 */
+.titleRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.occTag { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: 6px; background: var(--mj-primary-weak); color: var(--mj-primary); font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); }
+.stats3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 6px 0 0; padding: 10px 0; border-top: 1px solid var(--mj-line); border-bottom: 1px solid var(--mj-line); }
+.stats3 div { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0 8px; }
+.stats3 div:first-child { padding-left: 0; }
+.stats3 div + div { border-left: 1px solid var(--mj-line); }
+.stats3 dt { font-size: 11px; color: var(--mj-text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stats3 dd { margin: 0; font-size: var(--mj-type-label); font-weight: var(--mj-weight-heavy); color: var(--mj-text); word-break: keep-all; line-height: 1.3; }
+.steps { gap: 0; }
+.steps li:not(:last-child)::after { content: ""; position: absolute; left: 19px; top: 30px; bottom: -14px; border-left: 2px solid var(--mj-line); z-index: 0; }
+.steps li.done:not(:last-child)::after { border-color: var(--mj-ok); }
+.steps li.done:has(+ li.done)::after { content: ""; border-color: var(--mj-ok); }
+.stats3 div:nth-child(2) dd { white-space: nowrap; }
+@media (min-width: 1024px) { .shell { grid-template-columns: 270px minmax(0, 1fr); } }
+/* 시안 11-30 h: 시안과 같게 — 큰 요약 값 · 촘촘한 단계 · 채운 초록 점 */
+.title { font-size: var(--mj-size-22, var(--mj-type-title)); }
+.stats3 { padding: 12px 0; }
+.stats3 dt { font-size: 11px; }
+.stats3 dd { font-size: var(--mj-type-body); font-weight: var(--mj-weight-heavy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stepBtn { min-height: 42px; padding: 5px 10px; }
+.done .dot { background: var(--mj-ok); color: var(--mj-on-primary); }
+.steps li:not(:last-child)::after { top: 28px; bottom: -12px; }
+.stats3 dd { font-size: 15px; letter-spacing: -0.02em; overflow: visible; text-overflow: clip; white-space: normal; word-break: keep-all; }
+.stats3 div:nth-child(2) dd { white-space: nowrap; }
+.stats3 div { padding: 0 6px; }
+/* 11-30 i: 왼쪽 칸 위(요청 정보)는 흰 바탕, 아래(단계)는 회색 · 세 칸 요약은 같은 너비 · 가운데 맞춤 */
+.sideHead { margin: -16px -16px 0; padding: 16px 16px 14px; background: var(--mj-surface); border-bottom: 1px solid var(--mj-line); }
+@media (min-width: 1024px) { .sideHead { margin: -18px -16px 0; padding: 18px 16px 14px; } }
+.stats3 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 8px; padding: 10px 0 2px; border-bottom: 0; }
+.stats3 div, .stats3 div:first-child { align-items: center; gap: 3px; padding: 0 4px; text-align: center; }
+.stats3 dt { font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.stats3 dd { font-size: var(--mj-type-label); font-weight: var(--mj-weight-bold); white-space: nowrap; letter-spacing: -0.01em; }
+/* 11-30 j: 왼쪽 칸 위는 연파랑, 아래(단계)는 흰 바탕 */
+.side { background: var(--mj-surface); }
+.sideHead { background: var(--mj-primary-weak); border-bottom-color: transparent; }
+.stats3 { border-top-color: rgb(0 0 0 / 0.08); }
+.stats3 div + div { border-left-color: rgb(0 0 0 / 0.08); }
+.occTag { background: var(--mj-surface); }
+.dot { box-shadow: 0 0 0 3px var(--mj-surface); }
+.todo .dot, .off .dot { background: var(--mj-surface-sub); }
+.picked .stepBtn { background: var(--mj-surface-sub); box-shadow: none; }

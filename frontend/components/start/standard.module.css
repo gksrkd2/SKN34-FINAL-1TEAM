@@ -33,7 +33,7 @@
 .split { display: flex; flex-direction: column-reverse; gap: 16px; min-width: 0; }
 .sheetCol { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .chat { display: flex; flex-direction: column; min-width: 0; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); padding-bottom: 12px; }
-.chatNote { margin: 8px 16px 0; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }
+.chatJoin { margin: 12px 16px 0; }
 @media (min-width: 1024px) {
   .split { display: grid; grid-template-columns: minmax(340px, 420px) minmax(0, 1fr); align-items: start; }
   .chat { position: sticky; top: calc(var(--mj-sticky-top, 64px) + 16px); }

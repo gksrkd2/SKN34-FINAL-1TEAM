@@ -4,13 +4,13 @@ import type { Schemas } from "@/lib/backend/client";
 import { CONTACT_WAY, DECLINE_LABEL, type ContactMethod } from "@/lib/labels";
 import { dateSeoul, decText, md, stampSeoul, won } from "@/lib/format";
 
-export type VTrade = "dobae" | "mokgong";
+export type VTrade = "dobae" | "mokgong" | "floor" | "tile";
 export type VendorRow = Schemas["VendorRowOut"];
 export type Visit = Schemas["VisitOut"];
 export type Area = Schemas["AreaOut"];
 export type Created = Schemas["VisitCreateOut"];
 
-export const isTrade = (v: unknown): v is VTrade => v === "dobae" || v === "mokgong";
+export const isTrade = (v: unknown): v is VTrade => v === "dobae" || v === "mokgong" || v === "floor" || v === "tile";
 const METHODS = ["phone", "sms", "kakao", "web"] as const;
 export const asMethod = (v: string | null | undefined): ContactMethod | null => (METHODS as readonly string[]).includes(v ?? "") ? (v as ContactMethod) : null;
 

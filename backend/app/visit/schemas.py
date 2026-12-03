@@ -18,7 +18,7 @@ from app.vendor.schemas import (
 )
 
 Direction = Literal["less", "more", "same"]  # 표준견적서보다 적어요 · 많아요 · 같아요
-Trade = Literal["dobae", "mokgong"]
+Trade = Literal["dobae", "mokgong", "floor", "tile"]
 Text = Annotated[str, StringConstraints(strip_whitespace=True)]
 # ---- v3 실측 일정 ----
 Half = Literal["am", "pm"]  # 오전 · 오후
@@ -167,6 +167,10 @@ class VendorCardOut(BaseModel):
     done_count: int = Field(description="믿집에서 끝낸 공사 수")
     visit_fee: int | None = Field(description="실측 출장비 (0 = 무료)")
     instant_badge: bool = Field(description="'바로 확정' 배지 (I5)")
+    reply_hours: int | None = Field(
+        default=None,
+        description="실측 요청에 답하기까지 걸린 시간 가운데 값 (시간, 답한 적 없으면 비움)",
+    )
     state: CardState
     shortlisted: bool
 
@@ -572,6 +576,91 @@ class VisitCreateOut(BaseModel):
     failed: list[FailedOut]
 
 
+# ---- 묶음(12/2 #286): 한 번 누르면 공정마다 · 업체마다 같이. 한 줄이 안 돼도 다른 줄은 그대로 ----
+
+
+class BatchErrorOut(BaseModel):
+    code: str
+    message: str
+
+
+class VisitBatchIn(BaseModel):
+    """실측 요청 묶음: 공정마다 VisitCreateIn 하나(공정은 겹치지 않게)"""
+
+    items: list[VisitCreateIn] = Field(min_length=1, max_length=4)
+
+    @model_validator(mode="after")
+    def _one_per_trade(self) -> "VisitBatchIn":
+        trades = [x.trade for x in self.items]
+        if len(set(trades)) != len(trades):
+            raise ValueError("공정마다 한 줄씩 보내 주세요.")
+        return self
+
+
+class VisitBatchRowOut(BaseModel):
+    trade: str
+    created: list["VisitOut"] = []
+    failed: list["FailedOut"] = []
+    error: BatchErrorOut | None = Field(
+        default=None, description="이 공정 요청이 통째로 안 됐을 때"
+    )
+
+
+class VisitBatchOut(BaseModel):
+    rows: list[VisitBatchRowOut]
+
+
+class PickBatchItemIn(SlotIn):
+    visit_id: uuid.UUID
+
+
+class PickBatchIn(BaseModel):
+    """실측 날짜 묶음 수락: 요청마다 반나절 하나(요청은 겹치지 않게)"""
+
+    items: list[PickBatchItemIn] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def _one_per_visit(self) -> "PickBatchIn":
+        ids = [x.visit_id for x in self.items]
+        if len(set(ids)) != len(ids):
+            raise ValueError("요청마다 한 줄씩 보내 주세요.")
+        return self
+
+
+class PickBatchRowOut(BaseModel):
+    visit_id: uuid.UUID
+    result: "PickOut | None" = None
+    error: BatchErrorOut | None = Field(default=None, description="이 줄만 안 됐을 때(409 등)")
+
+
+class PickBatchOut(BaseModel):
+    rows: list[PickBatchRowOut]
+
+
+class OneDayPickOut(BaseModel):
+    visit_id: uuid.UUID
+    trade: str
+    vendor_name: str
+    half: Half
+
+
+class OneDayOut(BaseModel):
+    """하루에 몰기 제안(12/2 7A): 날짜를 낸 업체 중 가장 많이 올 수 있는 하루(calc.slots.one_day).
+    제안만 하고 보내기는 고객이 pick-batch로. 두 곳 넘게 올 날이 없으면 day는 None"""
+
+    day: date | None
+    picks: list[OneDayPickOut]
+    left: list[str] = Field(description="그날 못 오는 업체 이름")
+
+
+class QuoteAckOut(BaseModel):
+    """견적서 확인 = 실측 완료(12/2 #286)"""
+
+    quote_id: uuid.UUID
+    visit_id: uuid.UUID
+    acked_at: datetime
+
+
 class ReselectIn(BaseModel):
     """견적 비교에서 다시 고르기 (확정 전): 이 공정의 요청을 모두 닫는다"""
 
@@ -885,6 +974,19 @@ class VisitFactsOut(BaseModel):
     quoted_names: list[str]
     waiting_names: list[str]
     last_at: datetime | None = Field(description="요청 상태가 마지막으로 바뀐 때")
+    # 12/1 재재 먼저 말하기: 지금 고객이 날짜를 고를 차례인 요청(가장 최근) · 잡힌 실측(가장 최근)
+    offer_vendor: str | None = None
+    offer_from: date | None = None
+    offer_to: date | None = None
+    offer_at: datetime | None = None
+    booked_vendor: str | None = None
+    booked_day: date | None = None
+    booked_half: str | None = None
+    booked_at: datetime | None = None
+    # 12/2 6B: 업체 쪽에서 닫힌 요청(안 옴 · 기한까지 답 없음 · 못 받음)이 있고 살아 있는 요청이 없을 때 가장 최근 한 건
+    lost_vendor: str | None = None
+    lost_kind: Literal["no_show", "reply", "declined"] | None = None
+    lost_at: datetime | None = None
 
 
 class VisitQuotesOut(BaseModel):

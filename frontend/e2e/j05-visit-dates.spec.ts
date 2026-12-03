@@ -37,7 +37,7 @@ test("J5 업체 기간 답하기 → 고객 날짜 고르기 · 바로 확정 �
     if (vv.reply_due_at) expect(new Date(vv.reply_due_at).getTime() - new Date(head.head.sent_at).getTime(), "업체 답 기한 = 보낸 때 + 48시간(고객 화면과 같은 값)").toBe(48 * 3600_000);
     await v.page.goto("/vendor");
     const tabs = shown(v.page.getByRole("navigation", { name: "작업함 탭" })).first();
-    await expect(tabs.getByRole("link", { name: /^할 일/ })).toBeVisible();
+    await expect(tabs.getByRole("link", { name: /^고객 요청/ })).toBeVisible();
     await expect(shown(v.page.getByText(r!.state?.label ?? "새 실측 요청", { exact: true })).first()).toBeVisible();
     if (r!.area_label) await expect(shown(v.page.getByText(r!.area_label)).first()).toBeVisible();
     if (r!.estimate_total != null) await expect(shown(v.page.getByText(new RegExp(won(r!.estimate_total)))).first()).toBeVisible();

@@ -15,12 +15,12 @@ export async function getStandard(projectId: string) {
   return isUuid(projectId) ? serverGet<ApiStandard>(`/projects/${seg(projectId)}/standard`) : null;
 }
 
-/** 내 공사 시장 단가 표준견적서(전체 도배). 부분 공사 · 도배 없는 공사는 null. AI 칸도 같은 계산을 읽어요 */
+/** 내 공사 시장 단가 표준견적서(부분 공사는 고른 공간 몫). 도배 없는 공사는 null. AI 칸도 같은 계산을 읽어요 */
 export async function getMyMarketQuote(projectId: string) {
   return isUuid(projectId) ? serverGet<Schemas["V2MqOut"]>(`/v2/projects/${seg(projectId)}/market-quote`) : null;
 }
 
-/** 공정마다 따로 계산한 표준견적서와 합계(공정 탭). 전체 공사가 아니면 parts가 비어요 */
+/** 공정마다 따로 계산한 시장 단가 표준견적서와 합계(공정 탭). 부분 공사 · 마루도 와요 */
 export async function getMyMarketQuotes(projectId: string) {
   return isUuid(projectId) ? serverGet<Schemas["V2MqPartsOut"]>(`/v2/projects/${seg(projectId)}/market-quotes`) : null;
 }
@@ -33,7 +33,7 @@ export async function getMyQuoteBoard(visitId: string) {
 
 export type QuoteCompare = Schemas["CompareDealOut"];
 /** 고객: 한 공정의 실측 견적서 비교(표준견적서 · 업체마다 최신 버전 · 이전 버전). 남의 공사 · 고르지 않은 공정이면 null */
-export async function getQuoteCompare(projectId: string, trade: "dobae" | "mokgong") {
+export async function getQuoteCompare(projectId: string, trade: "dobae" | "mokgong" | "floor" | "tile") {
   return isUuid(projectId) ? serverGet<QuoteCompare>(`/projects/${seg(projectId)}/quotes?trade=${trade}`) : null;
 }
 
@@ -57,7 +57,7 @@ export async function getStandardView(shell: ProjectShell): Promise<StdView | nu
   const days = q.days ?? (await getPlanView(shell.id).then((p) => (p ? String(p.work_days) : null)).catch(() => null));
   const fit = q.budget_fit ?? (q.budget && q.budget.status !== "open" ? q.budget.status : null);
   // 목공만 하는 공사는 본표(t)가 목공이라 다시 넣지 않아요(두 번 보이고 "도배 + 목공 합계"로 나오던 것, #249 리뷰)
-  const parts = q.trades.filter((x) => x !== t && x.trade === "mokgong").map((x) => ({ trade: "mokgong" as const, lines: toQuoteLines(x.lines, "full"), supply: x.supply, vat: x.vat, total: x.total }));
-  return { scope, lines: toQuoteLines(t.lines, scope), supply: t.supply, vat: t.vat, total: t.total, days, budget: budgetText(fit, shell.budgetWon), condition: cond, parts,
+  const parts = q.trades.filter((x) => x !== t && (x.trade === "mokgong" || x.trade === "floor" || x.trade === "tile")).map((x) => ({ trade: x.trade as "mokgong" | "floor" | "tile", lines: toQuoteLines(x.lines, "full"), supply: x.supply, vat: x.vat, total: x.total }));
+  return { trade: t.trade as "dobae" | "mokgong" | "floor" | "tile", scope, lines: toQuoteLines(t.lines, scope), supply: t.supply, vat: t.vat, total: t.total, days, budget: budgetText(fit, shell.budgetWon), condition: cond, parts,
     sum: parts.length ? { supply: q.supply, vat: q.vat, total: q.total } : undefined };
 }

@@ -1,10 +1,10 @@
 """#207 표준견적서 기준 = 업체 견적서 시장 단가(2026-11-26 팀 결정): 비교 기준 금액이 화면의 시장 단가 견적과 같고,
-목공을 고른 공사는 시장 단가 견적에 목공도 들어가요. 부분 공사는 시장 단가로 셀 수 없어 None."""
+목공을 고른 공사는 시장 단가 견적에 목공도 들어가요. 부분 공사는 고른 공간 몫으로 센 시장 단가(2026-11-30)."""
 
 from decimal import Decimal
 
 from app.quote.service import market_calc
-from app.refprice.market_basis import basis_total, mok_base, mok_options
+from app.refprice.market_basis import basis_total, mok_base, mok_options, partial_input
 from tests.helpers import signup
 from tests.test_project import body as v2_body
 from tests.test_v3_project_home import HOME, create
@@ -15,7 +15,9 @@ def test_basis_is_the_market_quote_total():
     assert basis_total("dobae", "69.4", "supply", "basic", "full") == q.total
     economy = basis_total("dobae", "69.4", "supply", "economy", "full")
     assert economy is not None and economy < q.total  # 합지가 더 싸요
-    assert basis_total("dobae", "69.4", "supply", "basic", "partial") is None
+    part = partial_input("partial", ["living", "kitchen"], ["wall"])
+    small = basis_total("dobae", "69.4", "supply", "basic", "partial", part=part)
+    assert small is not None and 0 < small < q.total  # 부분: 공간 몫 × 벽 몫
     assert basis_total("mokgong", "69.4", "supply", None, "full")
 
 

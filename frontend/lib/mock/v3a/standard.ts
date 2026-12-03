@@ -7,9 +7,9 @@ export type HomeInfoBody = Schemas["HomeInfoIn"];
 
 /** 홈 견본 · 예시 공사(full)의 기본 정보 */
 export const SAMPLE_INFO: HomeInfoBody = {
-  trade: "dobae", scope: "full", spaces: [], faces: ["wall", "ceiling"], housing: "apt",
+  trade: "dobae", dobae: true, scope: "full", spaces: [], faces: ["wall", "ceiling"], housing: "apt",
   sido: "seoul", sgg: "노원구", emd: "상계동", area_m2: "69.4", area_basis: "supply",
-  occupied: false, grade: "basic", budget_won: 3_000_000, start_date: "2027-01-04", mokgong: [], mokgong_scope: "full", mokgong_spaces: [],
+  occupied: false, grade: "basic", budget_won: 3_000_000, start_date: "2027-01-04", mokgong: [], mokgong_scope: "full", mokgong_spaces: [], tile: [],
 };
 
 export const SAMPLE_STANDARD: GuestStandard = {

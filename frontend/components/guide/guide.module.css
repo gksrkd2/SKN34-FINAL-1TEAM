@@ -154,7 +154,6 @@
 .toc a { display: block; padding: 6px 0 6px 12px; border-left: 2px solid var(--mj-line); color: var(--mj-text-sub); text-decoration: none; line-height: var(--mj-lh-ui); }
 .toc a:hover { color: var(--mj-text); }
 .toc a[aria-current="location"] { border-color: var(--mj-primary); color: var(--mj-link); font-weight: var(--mj-weight-bold); }
-.tocAsk { margin-top: 14px; }
 
 /* 글 속 용어 */
 .term {

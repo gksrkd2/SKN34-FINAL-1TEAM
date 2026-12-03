@@ -7,10 +7,9 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from app.agent.v3 import templates
-from app.agent.v3.answer import NO_EXTRACT, Part, _supported_card, drop_promise
-from app.agent.v3.schemas import AskSlot, Section, Sentence
+from app.agent.v3.answer import NO_EXTRACT, Part, drop_promise
+from app.agent.v3.schemas import AskSlot
 from app.agent.v3.specialists.dobae.question import Conditions, conditions_for, interpret_question
-from app.agent.v3.specialists.dobae.retrieval import reviewed_quotes
 from app.agent.v3.trades import BY_CODE
 from app.knowledge import bm25
 from app.knowledge.cards import AnswerCard, CardSentence, CardSet, build
@@ -105,18 +104,10 @@ def _guidance_lines(conditions: Conditions) -> list[str]:
         )
     if conditions.furniture:
         furniture = "가구" if conditions.furniture == "가구" else f"{conditions.furniture} 등 가구"
-        if conditions.furniture_action == "keep":
-            lines.append(
-                f"{furniture}를 제자리에 두는 조건으로, 벽 앞 작업 공간과 "
-                "가구·바닥 보양 범위를 업체에 확인해 주세요."
-            )
-        elif conditions.furniture_action == "move":
-            lines.append(f"{furniture}를 옮기는 동선과 바닥 보양 범위를 업체에 확인해 주세요.")
-        else:
-            lines.append(
-                f"{furniture}를 옮길 수 있는지, 제자리에서 작업한다면 "
-                "가구와 바닥을 어디까지 보호해야 하는지 업체에 확인해 주세요."
-            )
+        lines.append(
+            f"{furniture}를 옮길 수 있는지, 제자리에서 작업한다면 "
+            "가구와 바닥을 어디까지 보호해야 하는지 업체에 확인해 주세요."
+        )
     if conditions.one_wall:
         wall = "작은방 벽 한 면" if conditions.small_room else "벽 한 면"
         scope = f"{wall}만 도배하는 범위"
@@ -148,110 +139,6 @@ def _guidance_lines(conditions: Conditions) -> list[str]:
     return lines
 
 
-def _reviewed_part(kb: KB, question: str, conditions: Conditions) -> Part | None:
-    checks = tuple(c for c in conditions.search_conditions if c.kind == "check")
-    stages = {c.work_stage: c.site_check for c in checks if c.work_stage}
-    scopes = {
-        scope: instruction
-        for scope, instruction, required in (
-            (
-                "tile_surface",
-                "타일 고정 상태와 표면·줄눈에 필요한 바탕 작업",
-                conditions.tile_surface,
-            ),
-            ("one_wall", "기존 벽지와 맞닿는 경계의 마감", conditions.one_wall),
-            (
-                "multiple_walls",
-                "도배할 벽의 범위와 각 벽의 바탕 상태",
-                conditions.one_wall is False,
-            ),
-        )
-        if required
-    }
-    if conditions.furniture:
-        scope, instruction = {
-            "keep": ("furniture_keep", "가구를 제자리에 뒀을 때의 작업 공간과 보양 범위"),
-            "move": ("furniture_move", "가구를 옮기는 동선과 바닥 보양 범위"),
-        }.get(
-            conditions.furniture_action,
-            ("furniture", "가구를 옮길 수 있는지와 가구·바닥 보양 범위"),
-        )
-        scopes[scope] = instruction
-    for stage, site_check in stages.items():
-        default = (
-            "벽지가 마른 상태를 판단하는 기준, 창문을 열어도 되는 시점과 맞바람 주의사항"
-            if stage == "post_installation"
-            else "벽지 포장을 둘 장소의 습기와 환기 상태"
-        )
-        scopes[stage] = site_check or default
-    if not scopes:
-        return None
-
-    other_checks = tuple(c for c in checks if stages and not c.work_stage)
-    by_scope, by_check = reviewed_quotes(kb, question, conditions, set(scopes), other_checks)
-    part = Part(route="trade", trade="dobae")
-    quotes = list({(q.ref, q.text): q for q in (*by_scope.values(), *by_check.values())}.values())
-    if quotes:
-        part.used_chunks.extend(dict.fromkeys(q.ref for q in quotes))
-        sentences = [
-            Sentence(text=s, cites=[q.ref])
-            for q in quotes
-            for s in (q.summary[:2] or (f"“{q.text}” ({q.kind_ko} · {q.title[:40]})",))
-        ]
-        sources = {
-            q.ref: {"ref": q.ref, "title": q.title, "kind": q.kind, "publisher": q.publisher}
-            for q in quotes
-        }
-        part.add(
-            Section(
-                title="[도배]",
-                route="trade",
-                trade="dobae",
-                source="extract",
-                sentences=sentences,
-                sources=list(sources.values()),
-            ),
-            "\n".join(s.text for s in sentences),
-        )
-
-    used = {ref for sec in part.sections for s in sec.sentences for ref in s.cites}
-    part.used_chunks = [ref for ref in part.used_chunks if ref in used]
-    site_checks = list(
-        dict.fromkeys(
-            [
-                *(c.site_check for c in checks if c.site_check),
-                *(
-                    item
-                    for scope, item in scopes.items()
-                    if scope not in by_scope or by_scope[scope].ref not in used
-                ),
-                *(
-                    (c.term or c.quote)
-                    for c in other_checks
-                    if c not in by_check or by_check[c].ref not in used
-                ),
-            ]
-        )
-    )
-    lines = _guidance_lines(conditions)
-    if conditions.tile_surface and (
-        "tile_surface" not in by_scope or by_scope["tile_surface"].ref not in used
-    ):
-        lines.insert(0, "믿집 자료만으로는 이 타일 바탕에 바로 도배할 수 있는지 확인하기 어려워요.")
-    if site_checks:
-        if not used and not conditions.tile_surface:
-            lines.insert(0, "이 현장 조건에 어떻게 적용할지는 자료만으로 확인하기 어려워요.")
-        lines.append(f"업체에는 {', '.join(site_checks)} 등을 확인해 달라고 요청해 보세요.")
-    if lines:
-        part.add(
-            templates.section(
-                lines, title="" if part.sections else "[도배]", route="trade", trade="dobae"
-            ),
-            "\n".join(lines),
-        )
-    return part
-
-
 def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
     question = task.search_text
     use_model = task.ctx.mode == "llm"
@@ -260,121 +147,6 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
         # 선택지 버튼은 해석 호출을 건너뛰므로 입력 문장을 다시 규칙으로 판정하지 않는다.
         kb = replace(kb, interpretations={**kb.interpretations, key: Conditions()})
     conditions = conditions_for(kb, question)
-    coordinating = "dobae" in conditions.requested_trades and len(conditions.requested_trades) > 1
-    if use_model and conditions.inquiry_draft and not task.policy:
-        draft = conditions.inquiry_draft
-        lines = ["도배팀에 보낼 문의 초안"]
-        if draft.scope:
-            lines.append(f"희망하는 작업은 ‘{draft.scope}’입니다.")
-        lines.extend(
-            [
-                "도배를 상담받고 싶어요. 실측 가능 여부와 작업 범위, 자재 선택, 견적에 포함되는 항목을 알려 주세요.",
-                "계약 조건을 검토한 뒤 진행 여부를 직접 확인해 답변드리겠습니다.",
-                "이 답변으로 업체 발송이나 계약 수락·확정이 처리되지는 않아요. 초안 내용을 검토하고 업체와 조건을 직접 확인한 뒤 진행해 주세요.",
-            ]
-        )
-        if draft.contract_request_quote:
-            lines.append("요청하신 계약 처리는 직접 확인과 수락 절차가 필요해요.")
-        part = Part(route="trade", trade="dobae")
-        part.vendor_request = ()
-        part.add(
-            templates.section(lines, title="[도배]", route="trade", trade="dobae"), "\n".join(lines)
-        )
-        return part
-    if (
-        use_model
-        and conditions.inspection_draft
-        and set(task.policy) <= {"defect_judgement", "my_house"}
-    ):
-        draft = conditions.inspection_draft
-        reported = [
-            f"{label} ‘{value}’"
-            for label, value in (
-                ("시공 시점", draft.installation_time),
-                ("발견 시점", draft.discovery_time),
-                ("위치", draft.location),
-            )
-            if value
-        ]
-        lines = ["원인과 책임은 현장 확인이 필요해요.", "점검 요청 문안"]
-        lines.extend(reported)
-        lines.extend(
-            [
-                f"관찰한 상태는 ‘{draft.observation}’입니다. 상태와 원인을 점검하고 필요한 조치를 안내해 주세요.",
-                "발송 전에 관찰 내용과 사진 유무를 확인해 주세요.",
-            ]
-        )
-        missing = []
-        if not draft.location:
-            missing.append("자국의 구체적인 위치")
-        if not draft.discovery_time:
-            missing.append("자국을 발견한 시점")
-        if missing:
-            lines.append(f"문안을 보낼 때 {', '.join(missing)}을 확인해 적어 주세요.")
-        part = Part(route="trade", trade="dobae")
-        part.vendor_request = ()
-        part.add(
-            templates.section(lines, title="[도배]", route="trade", trade="dobae"), "\n".join(lines)
-        )
-        return part
-    if not task.policy and (conditions.surface_needs_confirmation or task.slot == "dobae.surface"):
-        part = Part(route="trade", trade="dobae")
-        slot = next(slot for slot in BY_CODE["dobae"].slots if slot.key == "dobae.surface")
-        if not task.slot:
-            part.ask = AskSlot(
-                trade="dobae", slot=slot.key, question=slot.question, options=list(slot.options)
-            )
-            lines = ["현장 확인 전에는 마감재와 필요한 작업을 확정하기 어려워요.", slot.question]
-        elif conditions.surface_kind == "wallpaper" or task.value == "벽지예요":
-            lines = [
-                "벽지의 들뜬 위치와 상태를 사진으로 남겨 도배 업체에 보여 주세요. 실측 후 필요한 작업 범위를 확인해 주세요."
-            ]
-        else:
-            lines = [
-                "마감재와 위치를 먼저 확인해 주세요. 사진을 남겨 해당 마감재를 취급하는 업체에 문의해 보세요."
-            ]
-        part.vendor_request = ()
-        part.add(
-            templates.section(lines, title="[도배]", route="trade", trade="dobae"), "\n".join(lines)
-        )
-        return part
-    if not task.policy and (
-        conditions.scope_needs_confirmation or task.slot == "dobae.problem_area"
-    ):
-        part = Part(route="trade", trade="dobae")
-        slot = next(slot for slot in BY_CODE["dobae"].slots if slot.key == "dobae.problem_area")
-        if not task.slot:
-            part.ask = AskSlot(
-                trade="dobae", slot=slot.key, question=slot.question, options=list(slot.options)
-            )
-            part.add(
-                templates.section([slot.question], title="[도배]", route="trade", trade="dobae"),
-                slot.question,
-            )
-            return part
-        area = conditions.problem_area or {
-            "벽이에요": "벽",
-            "천장이에요": "천장",
-            "벽과 천장이에요": "벽과 천장",
-        }.get(task.value or "")
-        if area:
-            lines = [
-                f"말씀하신 범위는 ‘{area}’입니다. 실측 때 해당 부위의 상태와 필요한 보수 범위를 확인해 주세요.",
-                "보수 방법과 비용은 현장 확인 후 업체와 상의해 주세요.",
-            ]
-            part.vendor_request = (
-                f"‘{area}’ 범위를 확인하고 필요한 보수 방법을 알려 주세요.",
-                "작업 범위와 비용을 견적서에 따로 적어 주세요.",
-            )
-        else:
-            lines = [
-                "문제 부위를 아직 확인하지 못했어요. 실측 때 벽과 천장의 상태와 필요한 작업 범위를 확인해 주세요."
-            ]
-            part.vendor_request = ("실측 때 벽과 천장의 상태와 필요한 작업 범위를 확인해 주세요.",)
-        part.add(
-            templates.section(lines, title="[도배]", route="trade", trade="dobae"), "\n".join(lines)
-        )
-        return part
     tile = conditions.tile_surface
     material_comparison = conditions.comparison
     if (
@@ -414,21 +186,14 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
         return part
     guidance = _guidance_lines(conditions) if not task.slot and not blocked else []
     interpreted_moisture = ("dobae", question) in kb.interpretations and conditions.moisture
-    if (
-        use_model
-        and not task.slot
-        and not task.policy
-        and not (conditions.definition_only or conditions.duration_only)
-        and (tile or not (conditions.lifting or conditions.water_mark or interpreted_moisture))
-        and (reviewed := _reviewed_part(kb, question, conditions)) is not None
-    ):
-        return reviewed
     if not (
         tile
         or conditions.lifting
         or conditions.water_mark
         or interpreted_moisture
-        or task.slot == "dobae.mold"
+        or conditions.observed_moisture is not None
+        or "moisture" in conditions.uncertain
+        or task.slot in {"dobae.mold", "dobae.water_mark"}
     ):
         pair = _MATERIAL_PAIR.search(question) if not use_model else None
         general = bool(pair and _GENERAL_COMPARISON.match(question, pair.end()))
@@ -447,6 +212,14 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
             comparison = True
             criteria = set(material_comparison.criteria)
             general = not criteria
+            if not task.slot and not known_pair and not blocked:
+                # 다른 자재의 비교는 그 자재들이 함께 포함된 카드와 기존 근거 검색에 맡긴다.
+                matching = [
+                    card
+                    for card in kb.cards.cards
+                    if all(material in " ".join(card.keys) for material in subjects)
+                ]
+                return run_common(task, replace(kb, cards=build(matching, kb.cards.version)))
         relative_price = blocked == {"price"} and (
             (
                 material_comparison is not None
@@ -464,42 +237,7 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
                 update={"keys": [question], "caution": None, "ask": None, "calc": [], "actions": []}
             )
             return run_common(task, replace(kb, cards=build([card], kb.cards.version)))
-        followup = task.slot == "dobae.comparison"
-        button_criteria = {
-            "관리하기 쉬워요": "care",
-            "가격이 중요해요": "price",
-            "질감이 중요해요": "texture",
-            "내구성이 중요해요": "durability",
-        }
-        if followup and material_comparison is None and task.value in button_criteria:
-            known_pair = all(name in task.asked for name in ("합지", "실크"))
-            comparison, criteria, general = True, {button_criteria[task.value]}, False
-            if criteria == {"price"} and blocked == {"price"}:
-                relative_price = True
-        if (
-            use_model
-            and not task.slot
-            and not task.policy
-            and known_pair
-            and material_comparison
-            and material_comparison.needs_confirmation
-            and not criteria
-        ):
-            slot = next(slot for slot in BY_CODE["dobae"].slots if slot.key == "dobae.comparison")
-            part = Part(route="trade", trade="dobae")
-            part.ask = AskSlot(
-                trade="dobae", slot=slot.key, question=slot.question, options=list(slot.options)
-            )
-            part.add(
-                templates.section([slot.question], route="trade", trade="dobae"), slot.question
-            )
-            return part
-        if (
-            (not task.slot or followup)
-            and known_pair
-            and comparison
-            and (not blocked or relative_price)
-        ):
+        if not task.slot and known_pair and comparison and (not blocked or relative_price):
             base_card = kb.cards.by_id.get("dobae.material.silk-vs-hapji")
             card = _comparison_card(base_card, question, criteria, general) if base_card else None
             if card is not None:
@@ -508,18 +246,6 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
                 return run_common(task, replace(kb, cards=build([card], kb.cards.version)))
             # 지원 근거가 확인되지 않은 비교 기준은 관련 없는 카드로 답하지 않는다.
             return run_common(task, replace(kb, cards=CardSet([], kb.cards.version)))
-        other_comparison = material_comparison is not None and not known_pair
-        if (conditions.cards_reviewed or other_comparison) and not task.slot and not blocked:
-            # 해석에서 답변을 검토한 카드만 남긴다. 적합한 카드가 없으면 근거를 검색한다.
-            reviewed = [
-                card
-                for card_id in conditions.preferred_cards
-                if (card := kb.cards.by_id.get(card_id))
-                and _supported_card(kb, card, question, "dobae", None)
-            ]
-            kb = replace(kb, cards=build(reviewed, kb.cards.version))
-            if other_comparison:
-                return run_common(task, kb)
         if conditions.existing_wallpaper_kept and not blocked:
             part = run_common(task, kb)
             if part.unknown or not part.sections:
@@ -542,60 +268,7 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
                 "\n".join(guidance),
             )
             return part
-        if (
-            conditions.cards_reviewed
-            and conditions.evidence_focus
-            and not kb.cards.cards
-            and not task.slot
-            and not blocked
-        ):
-            # 검색 순위는 그대로 관측하고 발췌에는 질문에서 확인하려는 구절을 쓴다.
-            focused = replace(
-                conditions, lookup_text=conditions.evidence_focus, focused_extract=True
-            )
-            kb = replace(kb, interpretations={**kb.interpretations, key: focused})
-        part = run_common(task, kb)
-        if (
-            use_model
-            and not task.slot
-            and not blocked
-            and not (conditions.definition_only or conditions.duration_only)
-            and (part.unknown or conditions.cards_reviewed or coordinating)
-        ):
-            site_checks = list(
-                dict.fromkeys(c.site_check for c in conditions.search_conditions if c.site_check)
-            )
-            if part.unknown:
-                post_installation = [
-                    c for c in conditions.search_conditions if c.work_stage == "post_installation"
-                ]
-                if post_installation and not any(c.site_check for c in post_installation):
-                    site_checks.append(
-                        "벽지가 마른 상태를 판단하는 기준, 창문을 열어도 되는 시점과 맞바람 주의사항"
-                    )
-                if conditions.requested_work and not site_checks:
-                    site_checks.append("요청한 작업의 시공 가능 여부와 작업 범위")
-            if site_checks:
-                recipient = "함께 요청한 공종 업체에" if coordinating else "업체에는"
-                lines = [f"{recipient} {', '.join(site_checks)} 등을 확인해 달라고 요청해 보세요."]
-                if coordinating:
-                    lines.append(
-                        "현장마다 달라지는 작업 순서와 담당 범위는 각 업체와 확인하고, 합의한 내용을 견적서에 적어 주세요."
-                    )
-                if part.unknown:
-                    lines.insert(
-                        0, "이 현장 조건에 어떻게 적용할지는 자료만으로 확인하기 어려워요."
-                    )
-                before = len(part.sections)
-                part.add(
-                    templates.section(
-                        lines, title="[도배]" if not before else "", route="trade", trade="dobae"
-                    ),
-                    "",
-                )
-                if len(part.sections) > before:
-                    part.unknown.clear()
-        return part
+        return run_common(task, kb)
 
     # 일반 카드가 특수 바탕이나 관찰 증상에 대한 근거를 대신하지 않도록 한다.
     part = run_common(task, replace(kb, cards=CardSet([], kb.cards.version)))
@@ -624,7 +297,7 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
                 f"새 벽지로 덮기 전에 {', '.join(conditions.inspection_checks)} "
                 "실측 때 업체에 확인해 달라고 요청하세요."
             )
-        elif task.slot or conditions.moisture:
+        elif conditions.moisture or (task.slot == "dobae.mold" and conditions.mold is not False):
             lines.append(
                 "새 벽지로 덮기 전에 해당 부분과 주변 벽지에 습기가 남아 있는지, "
                 "누수·결로 가능성과 벽지 뒤쪽 바탕 손상 여부를 실측 때 업체에 확인해 달라고 요청하세요."
@@ -641,16 +314,19 @@ def run(task: Task, kb: KB, run_common: TradeRunner) -> Part:
     )
 
     unknown_sign = conditions.mold is None or conditions.water_mark is None
+    missing_sign = (
+        task.slot == "dobae.mold" and conditions.mold is False and conditions.water_mark is None
+    )
     if (
-        conditions.lifting
+        ((conditions.lifting is True and not task.slot) or missing_sign)
         and unknown_sign
-        and not (tile or conditions.moisture or task.slot or NO_EXTRACT.intersection(task.policy))
+        and not (tile or conditions.moisture or NO_EXTRACT.intersection(task.policy))
     ):
-        slot = next(slot for slot in BY_CODE["dobae"].slots if slot.key == "dobae.mold")
+        water_mark_only = conditions.mold is False and conditions.water_mark is None
+        slot_key = "dobae.water_mark" if water_mark_only else "dobae.mold"
+        slot = next(slot for slot in BY_CODE["dobae"].slots if slot.key == slot_key)
         prompt = slot.question
-        if conditions.mold is False:
-            prompt = "벽에 물자국이 있나요?"
-        elif conditions.water_mark is False:
+        if conditions.water_mark is False and not water_mark_only:
             prompt = "벽에 곰팡이가 있나요?"
         part.ask = AskSlot(
             trade="dobae", slot=slot.key, question=prompt, options=list(slot.options)

@@ -1,0 +1,10 @@
+/* 공사 날짜 막대 카드(12/2 시안 18). 틀은 OrderCard.module.css, 여기는 겹침 · 후보 · 단추만 */
+.bad { background: var(--mj-danger); }
+.ok { color: var(--mj-ok); font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); white-space: nowrap; }
+.no { color: var(--mj-danger); font-size: var(--mj-type-caption); font-weight: var(--mj-weight-semibold); }
+.alt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--mj-text-mute); font-size: var(--mj-type-caption); }
+.chip { display: inline-flex; flex-direction: column; align-items: flex-start; min-height: var(--mj-hit-min); padding: 6px 10px; border: 1.5px solid var(--mj-line); border-radius: var(--mj-radius-chip); background: var(--mj-surface); color: var(--mj-text); font: inherit; font-size: var(--mj-type-label); cursor: pointer; }
+.chip small { color: var(--mj-ok); font-size: var(--mj-type-caption); }
+.chipBad { border-color: var(--mj-danger); background: var(--mj-danger-weak); cursor: default; }
+.chipBad small { color: var(--mj-danger); }
+.nav { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--mj-line-soft); }

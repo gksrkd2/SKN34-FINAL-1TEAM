@@ -37,6 +37,7 @@ def test_v3_body_creates_a_member_project_with_home(api):
     assert (p["source"], p["emd"], p["budget_won"]) == ("member", "상계동", 3_000_000)
     assert p["home"] == {
         "trade": "dobae",
+        "dobae": True,
         "scope": "full",
         "spaces": [],
         "faces": ["wall", "ceiling"],
@@ -53,6 +54,9 @@ def test_v3_body_creates_a_member_project_with_home(api):
         "mokgong": [],
         "mokgong_scope": "full",
         "mokgong_spaces": [],
+        "floor": None,
+        "tile": [],
+        "title": None,
     }
     assert p["size"] == {"band": None, "basis": "supply", "m2": "69.4"}
     assert p["when"] == {"kind": "date", "start": START, "end": None}
@@ -289,9 +293,10 @@ def test_project_market_quote_is_what_screen_and_ai_show(api):
     assert m is not None and market_facts(m[0]).total == r.json()["total"]
 
     part = create(api, PART).json()
+    pq = api.get(f"/v2/projects/{part['id']}/market-quote").json()
     assert (
-        api.get(f"/v2/projects/{part['id']}/market-quote").json() is None
-    )  # 부분 공사는 기존 표준견적서
+        pq is not None and pq["total"] < r.json()["total"]
+    )  # 부분 공사도 고른 곳 몫만큼 시장 단가
 
     signup(api, "other@mitjip.test")
     assert api.get(f"/v2/projects/{p['id']}/market-quote").status_code == 404

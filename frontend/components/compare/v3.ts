@@ -25,7 +25,7 @@ export function warrantyText(months: number): string {
   return months >= 12 && months % 12 === 0 ? `${months / 12}년` : `${months}개월`;
 }
 
-/** 포함됐나요?(D21 A) 칩 4개. 업체가 안 고른 칸은 '안 적음', 빠진 것은 '따로'(주의 모양). 읽는 글은 '포함: 철거'(CF-77) */
+/** 포함됐나요?(D21 A · 12/2 #286) 칩: 철거 · 폐기물 · 짐 옮기기 · 걸레받이 + 벽지 규격 · 하자. 업체가 안 고른 칸은 '안 적음', 빠진 것은 '따로'(주의 모양). 읽는 글은 '포함: 철거'(CF-77) */
 export function incChips(q: VendorQuote): Chip[] {
   const out: Chip[] = [];
   const yesNo = (v: boolean | null | undefined, name: string) => {
@@ -35,6 +35,8 @@ export function incChips(q: VendorQuote): Chip[] {
   };
   yesNo(q.incl_removal, "철거");
   yesNo(q.incl_waste, "폐기물");
+  yesNo(q.incl_moving, "짐 옮기기");
+  yesNo(q.incl_baseboard, "걸레받이");
   if (q.paper_spec) out.push({ text: q.paper_spec, spoken: `포함: 벽지 ${q.paper_spec}`, tone: "on" });
   else out.push({ text: "제조사 · 규격 안 적음", spoken: "안 적음: 제조사 · 규격", tone: "warn" });
   if (q.warranty_months != null && q.warranty_months > 0) out.push({ text: `하자 ${warrantyText(q.warranty_months)}`, spoken: `포함: 하자 보수 ${warrantyText(q.warranty_months)}`, tone: "on" });

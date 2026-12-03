@@ -21,7 +21,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
   const session = await requireRole(["customer", "vendor"], project ? `/notifications?project=${encodeURIComponent(project)}` : "/notifications");
   const customer = session.role === "customer";
   const [page, mine] = await Promise.all([listNotifications(project), customer ? listMyProjectsV3().catch(() => []) : Promise.resolve([])]);
-  const names = new Map(mine.map((p) => [p.id, projectName(p.emd, p.region, p.trades)]));
+  const names = new Map(mine.map((p) => [p.id, projectName(p.emd, p.region, p.trades, p.title)]));
   const items: FeedItem[] = page.items.map((n) => ({
     id: n.id, body: n.body, link: n.link, at: n.created_at, read: n.read,
     sub: n.project_id ? names.get(n.project_id) : undefined,

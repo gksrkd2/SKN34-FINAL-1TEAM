@@ -62,7 +62,16 @@ def test_vendor_registers_open_days_and_customer_sees_only_them(api):
     past = (today_seoul() - timedelta(days=1)).isoformat()
     r = api.put("/vendor/open-days", json={"open_weekdays": [2, 0, 2], "off_days": [off, past]})
     assert r.status_code == 200, r.text
-    assert r.json() == {"open_weekdays": [0, 2], "off_days": [off]}  # 겹침 · 지난 날은 빼요
+    out = r.json()
+    assert {k: out[k] for k in ("open_weekdays", "off_days")} == {
+        "open_weekdays": [0, 2],
+        "off_days": [off],
+    }  # 겹침 · 지난 날은 빼요
+    # 달력에 보여 줄 공휴일: 이번 달 1일부터, 날짜순, 이름이 있어요(refprice.holidays)
+    hol = out["holidays"]
+    first = today_seoul().replace(day=1).isoformat()
+    assert hol and all(h["name"] for h in hol)
+    assert [h["day"] for h in hol] == sorted(h["day"] for h in hol) and hol[0]["day"] >= first
     assert code(api.put("/vendor/open-days", json={"open_weekdays": [], "off_days": []}))[0] == 422
 
     use(api, token)

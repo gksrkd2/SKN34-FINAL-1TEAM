@@ -27,7 +27,7 @@ export default async function AccountPage() {
   // 탈퇴 창(C53)에 진행 중인 공사를 '상계동 아파트 도배 · 지금 할 일' 꼴로 보여요(고객만)
   const ongoing = vendor ? [] : ((await listMyProjectsV3().catch(() => [])) ?? [])
     .filter((x) => x.phase !== "done")
-    .map((x) => [projectName(x.emd, x.region, x.trades), x.todo?.text].filter(Boolean).join(" · "));
+    .map((x) => [projectName(x.emd, x.region, x.trades, x.title), x.todo?.text].filter(Boolean).join(" · "));
   return (
     <>
       <AppHeader phone={{ title: "내 정보" }} />

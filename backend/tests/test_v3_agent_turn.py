@@ -11,6 +11,7 @@ from v3_kb import repo_kb
 
 from app.agent import llm
 from app.agent.v3 import check, llm_mode, orchestrator
+from app.agent.v3 import gate as gate_mod
 from app.agent.v3.schemas import (
     AgentAnswer,
     Button,
@@ -70,6 +71,23 @@ def test_trade_question_gets_verified_card_with_cites_and_one_ask():
         "slot": "dobae.grade",
         "q": "합지랑 실크 중에 뭐로 해야 해요?",
     }
+
+
+def test_guide_onboarding_paraphrases_use_first_steps_without_stealing_diy_tasks():
+    questions = (
+        "인테리어가 처음인데 뭐부터 시작해요?",
+        "반셀프 인테리어를 처음 시작할 때 무엇부터 준비하나요?",
+        "반셀프 인테리어를 시작하려면 어떤 순서로 준비하면 돼요?",
+        "인테리어 시작할 때 먼저 할 일 알려줘",
+    )
+    tag = "card:common.order.first-steps@1"
+    for question in questions:
+        answer = turn(question).answer
+        assert tag in answer.trace.cards, question
+        assert any(section.source == "card" for section in answer.sections), question
+
+    diy = turn("반셀프에서 직접 할 수 있는 작업").answer
+    assert tag not in diy.trace.cards
 
 
 @pytest.mark.parametrize(
@@ -142,7 +160,7 @@ def test_out_of_scope_and_knowledge_trade_calc_requests():
     assert a.trace.route == "out_of_scope" and not a.trace.cards
     b = turn("욕실 리모델링 견적 금액을 바로 뽑아 주세요").answer
     assert b.trace.route == "out_of_scope"
-    assert "도배 · 목공만 금액을 계산해요" in words(b) and "욕실" in words(b)
+    assert "바닥(강마루 · 장판)만 금액을 계산해요" in words(b) and "욕실" in words(b)
 
 
 def test_price_uses_calc_box_not_text_numbers():
@@ -300,6 +318,105 @@ def _part(trade, *texts, route="trade"):
     else:
         p.unknown = [UNKNOWN, "실측 때 업체에 물어보시면 정확해요."]
     return p
+
+
+def test_multi_turn_keeps_distinct_questions_for_the_same_trade():
+    from app.agent.v3.answer import Task
+
+    first = "목공 문틀은 어떻게 교체하나요?"
+    middle = "도배는 언제 하나요?"
+    last = "목공 천장은 어떻게 마감하나요?"
+    question = f"{first} {middle} {last}"
+    task = Task(
+        text=question,
+        route="multi",
+        trades=["mokgong", "dobae"],
+        policy=[],
+        ctx=CTX,
+        facts=None,
+    )
+
+    pieces = orchestrator.split(task)
+    assert [piece.text for piece in pieces] == [first, middle, last]
+    wood = [piece for piece in pieces if piece.trades == ["mokgong"]]
+    assert len(wood) == 2
+    assert [span[2] for piece in wood for span in piece.source_spans] == [first, last]
+    assert wood[1].source_spans[0][0] == question.index(last)
+    assert turn(question).answer.trace.parts.count("trade:mokgong") == 2
+
+
+def test_orchestrator_split_does_not_route_project_vendor_name_as_trade(monkeypatch):
+    from app.agent.v3.answer import Task
+
+    question = (
+        "마루와벽 업체에 목공 문틀 교체를 문의하려면 어떤 점을 확인해야 해요? "
+        "그리고 도배 공정은 어떤 순서로 진행해요?"
+    )
+    monkeypatch.setattr(gate_mod.clf, "probs", lambda _text: {"trade": 0.99})
+    assert "마루와벽" in FACTS.visit_draft.vendors
+
+    ignored = gate_mod.ignore_words(FACTS)
+    initial = gate_mod.gate(question, has_project=True, ignore=ignored)
+    assert initial.route == "multi"
+    assert initial.trades == ["mokgong", "dobae"]
+
+    task = Task(
+        text=question,
+        route=initial.route,
+        trades=initial.trades,
+        policy=initial.policy,
+        ctx=CTX,
+        facts=FACTS,
+    )
+    pieces = orchestrator.split(task)
+    assigned_trades = [trade for piece in pieces for trade in piece.trades]
+
+    assert assigned_trades == ["mokgong", "dobae"]
+    wood = next(piece for piece in pieces if piece.trades == ["mokgong"])
+    assert wood.source_question == question
+    assert all(question[start:end] == quote for start, end, quote in wood.source_spans)
+    real_gate = gate_mod.gate
+    first_piece = gate_mod.parts_of(question)[0]
+
+    def hide_first_piece_trades(text, **kwargs):
+        result = real_gate(text, **kwargs)
+        if text == first_piece:
+            return result.model_copy(update={"route": "out_of_scope", "trades": []})
+        return result
+
+    monkeypatch.setattr(gate_mod, "gate", hide_first_piece_trades)
+    fallback_pieces = orchestrator.split(task)
+    assert [trade for piece in fallback_pieces for trade in piece.trades] == ["mokgong", "dobae"]
+
+
+def test_multi_keeps_guide_evidence_without_rewriting_other_trade(monkeypatch):
+    from app.agent.v3.answer import Part
+    from app.agent.v3.turn import _llm
+
+    wood = Section(
+        sentences=[Sentence(text="목공 문틀 답이에요.")],
+        source="llm",
+        route="trade",
+        trade="mokgong",
+    )
+    guide = Section(
+        sentences=[Sentence(text="도배 순서 답이에요.")],
+        source="card",
+        route="guide",
+        trade="common",
+    )
+
+    async def rewrite(section, **kwargs):
+        return section.model_copy(update={"sentences": [Sentence(text="목공 자료가 없어요.")]}), []
+
+    monkeypatch.setattr(llm_mode, "rewrite", rewrite)
+    part = Part(route="multi", sections=[wood, guide])
+    checked, routes = asyncio.run(_llm(part, KB, "목공과 도배 질문", multi=True))
+    assert [sentence.text for section in checked.sections for sentence in section.sentences] == [
+        "목공 문틀 답이에요.",
+        "도배 순서 답이에요.",
+    ]
+    assert routes == []
 
 
 def test_merge_orders_by_trade_and_adds_order_sentence_only_when_asked():
@@ -726,6 +843,50 @@ def test_live_waiting_distinguishes_a_followup_from_a_new_request(
     assert (result.source == "waiting") == (decision == "followup")
     if decision == "outside":
         assert result.waiting is None
+
+
+def test_live_waiting_slot_keeps_context_when_followup_mentions_multiple_trades(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.agent.v3.answer import Part
+    from app.agent.v3.trades import BY_CODE
+
+    waiting = {"route": "trade", "trade": "dobae", "slot": "dobae.mold", "q": "벽지가 들떠요"}
+    question = "도배랑 목공은 어디를 보면 돼요?"
+    slot_question = next(
+        slot.question for slot in BY_CODE["dobae"].slots if slot.key == "dobae.mold"
+    )
+    expected_context = f"{waiting['q']}\n확인 중인 질문: {slot_question}"
+    calls = []
+
+    def interpreter(code):
+        async def run(text, *, context=""):
+            calls.append((code, text, context))
+            return SimpleNamespace(
+                lookup_text=None,
+                requested_trades=frozenset(),
+                contextual_trades=frozenset(),
+            )
+
+        return run
+
+    specialists = {
+        code: SimpleNamespace(interpret_question=interpreter(code), run_llm=None, takes=None)
+        for code in ("dobae", "mokgong")
+    }
+    monkeypatch.setattr(gate_mod.clf, "probs", lambda _: {"trade": 0.99})
+    monkeypatch.setattr("app.agent.v3.turn.settings.jev_enabled", False)
+    monkeypatch.setattr("app.agent.v3.turn.registered", lambda: specialists)
+    monkeypatch.setitem(
+        orchestrator.AGENTS,
+        "trade",
+        lambda task, _kb: Part(route="trade", trade=task.trades[0]),
+    )
+
+    followup = turn(question, waiting=waiting, view="thread", mode="llm")
+    assert followup.source == "waiting"
+    assert followup.answer.trace.route == "trade" and followup.answer.trace.trades == ["dobae"]
+    assert calls == [("dobae", question, expected_context)]
 
 
 def test_check_period_basis_half_and_frequency():

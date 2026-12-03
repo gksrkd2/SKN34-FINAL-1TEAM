@@ -15,7 +15,7 @@ export function profileBody(p: ProfileV3, over: Partial<ProfileBody> = {}): Prof
     phone: p.phone ?? "",
     address: p.address,
     site_url: p.site_url,
-    trades: p.trades.filter((t): t is "dobae" | "mokgong" => t === "dobae" || t === "mokgong"),
+    trades: p.trades.filter((t): t is "dobae" | "mokgong" | "floor" | "tile" => t === "dobae" || t === "mokgong" || t === "floor" || t === "tile"),
     areas: p.areas.map((a) => ({ sido: a.sido, sgg: a.sgg })),
     contact_method: CONTACT.includes(p.contact_method as Contact) ? (p.contact_method as Contact) : "phone",
     contact_url: p.contact_url,

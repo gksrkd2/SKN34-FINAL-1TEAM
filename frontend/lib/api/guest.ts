@@ -45,3 +45,23 @@ export async function getMarketQuote(body: MqIn): Promise<MqOut | null> {
 export function getSampleMarket(): Promise<MqOut | null> {
   return getMarketQuote(toMarketIn(SAMPLE_INFO));
 }
+
+export type SampleParts = Schemas["V2MqPartsOut"];
+/** 홈 견본(12/2 시안): 서대문구 공급 84.9㎡ · 목공(몰딩 · 걸레받이) · 강마루 · 실크를 손님 계산(POST /guest/standard)과 같은 길로 물은
+ *  공정별 시장 단가와 서버 합계. 못 받으면 null(견본 칸을 숨겨요) */
+export async function getSampleParts(): Promise<SampleParts | null> {
+  if (MOCK_V3A) return null;
+  try {
+    const body = { ...SAMPLE_INFO, sgg: "서대문구", emd: null, area_m2: "84.9", budget_won: null, start_date: null, occupied: true, mokgong: ["molding", "base"], floor: "maru" };
+    const res = await fetch(`${BASE}/guest/standard`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(body),
+      next: { revalidate: 3600 },
+    });
+    const r = res.ok ? ((await res.json()) as GuestStandard) : null;
+    return r?.market?.parts.length ? r.market : null;
+  } catch {
+    return null;
+  }
+}

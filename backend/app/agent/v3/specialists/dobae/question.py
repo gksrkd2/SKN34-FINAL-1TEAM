@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -36,9 +36,19 @@ _AFTER_LIFTING = re.compile(
     r"(?:지\s*(?:않|못)|(?:는|\s*있으?)?\s*(?:다면|으면|면|경우)|도|\s*(?:은|이)?\s*없)"
 )
 _WATER_MARK = r"물\s*(?:자국|얼룩)"
-_MOISTURE = rf"곰팡이|{_WATER_MARK}|결로|누수|젖(?:은|었|어)"
+_MOISTURE = rf"곰팡이|{_WATER_MARK}|결로|누수"
 _MOISTURE_GROUP = re.compile(rf"(?:{_MOISTURE})(?:(?:이나|나|와|과|랑|하고)\s*(?:{_MOISTURE}))*")
 _ABSENT = re.compile(r"\s*(?:(?:은|는|이|가|도)\s*)?(?:없|안\s*보|보이지\s*않)")
+_WET_OBSERVED = re.compile(
+    r"젖(?:은|었|어)|축축(?:해|하|했|한)|습기(?:가|는|도)?\s*(?:남아|있|차|느껴)"
+)
+_WET_NEGATED = re.compile(
+    r"안\s*(?:젖(?:은|었|어)?|축축(?:해|하|했|한)?)|"
+    r"젖지\s*않|젖(?:은|었|어)?\s*적(?:이)?\s*없|축축하지(?:는)?\s*않|"
+    r"습기(?:가|는|도)?\s*(?:남아\s*)?있지\s*않|습기(?:가|는|도)?\s*없|"
+    r"말랐|말라\s*있|건조(?:됐|되었|완료)"
+)
+_WET_UNCERTAIN = re.compile(r"(?:습기|축축|젖).{0,16}(?:있는지|있나요|한지|었는지|모르|의심)")
 
 
 ComparisonCriterion = Literal["care", "price", "texture", "durability", "other"]
@@ -59,35 +69,6 @@ class MaterialComparison(BaseModel):
     criteria: list[ComparisonCriterion]
     quote: str
     price_scope: Literal["relative", "exact"] | None = None
-    needs_confirmation: bool = False
-
-
-class SearchCondition(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["target", "surface", "timing", "check"]
-    quote: str
-    term: str | None = None
-    site_check: str | None = None
-    work_stage: Literal["material_storage", "post_installation"] | None = None
-
-
-class InspectionDraft(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    quote: str
-    observation: str
-    installation_time: str | None = None
-    discovery_time: str | None = None
-    location: str | None = None
-
-
-class InquiryDraft(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    quote: str
-    scope: str | None = None
-    contract_request_quote: str | None = None
 
 
 @dataclass(frozen=True)
@@ -98,8 +79,7 @@ class Conditions:
     moisture: bool = False  # 습기 원인 점검 필요 여부
     observed_moisture: bool | None = None
     furniture: str | None = None
-    furniture_action: Literal["move", "keep"] | None = None
-    one_wall: bool | None = None  # False는 여러 면을 명시한 경우다.
+    one_wall: bool = False
     ceiling_excluded: bool = False
     ceiling_included: bool = False
     small_room: bool = False
@@ -110,7 +90,6 @@ class Conditions:
     new_wallpaper: str | None = None
     uncertain: frozenset[str] = frozenset()
     lookup_text: str | None = None
-    requested_work: str | None = None
     preferred_cards: tuple[str, ...] = ()
     definition_only: bool = False
     duration_only: bool = False
@@ -119,29 +98,6 @@ class Conditions:
     inspection_location: bool = False
     comparison: MaterialComparison | None = None
     needs_clarification: bool = False
-    search_conditions: tuple[SearchCondition, ...] = ()
-    cards_reviewed: bool = False
-    evidence_focus: str | None = None
-    focused_extract: bool = False
-    scope_needs_confirmation: bool = False
-    problem_area: str | None = None
-    surface_needs_confirmation: bool = False
-    surface_kind: Literal["wallpaper", "film", "other"] | None = None
-    inspection_draft: InspectionDraft | None = None
-    inquiry_draft: InquiryDraft | None = None
-
-    @property
-    def continue_waiting(self) -> bool:
-        return (
-            self.inspection_location
-            or bool(self.problem_area)
-            or bool(self.surface_kind)
-            or bool(self.comparison and self.comparison.criteria)
-        )
-
-    @property
-    def followup_trade(self) -> str | None:
-        return "film" if self.surface_kind == "film" else None
 
     @property
     def overlay_scope(self) -> str:
@@ -210,15 +166,9 @@ class Conditions:
                 "실측 때 기존 벽지의 종류와 상태를 보고 덧바를 수 있는지 알려 주세요.",
             )
         if not checks:
-            if self.requested_work:
-                return (
-                    f"실측 때 요청한 항목(‘{self.requested_work}’)을 확인해 주세요.",
-                    "작업 범위와 비용을 견적서에 따로 적어 주세요.",
-                )
             return (
                 ()
-                if self.lookup_text
-                or any(
+                if any(
                     value is False
                     for value in (self.lifting, self.mold, self.water_mark, self.observed_moisture)
                 )
@@ -261,20 +211,9 @@ class Request(BaseModel):
     tile_surface: bool | None = None
     inspection_location: bool = False
     furniture_handling: bool = False
-    furniture_action: Literal["move", "keep"] | None = None
-    requested_work: str | None = None
     existing_wallpaper: Literal["합지", "실크", "발포"] | None = None
     new_wallpaper: Literal["합지", "실크", "발포"] | None = None
     surface_preparation: Literal["retain", "remove"] | None = None
-    search_conditions: list[SearchCondition] = []
-    evidence_focus: str | None = None
-    scope_needs_confirmation: bool = False
-    problem_area: str | None = None
-    surface_needs_confirmation: bool = False
-    surface_kind: Literal["wallpaper", "film", "other"] | None = None
-    surface_quote: str | None = None
-    inspection_draft: InspectionDraft | None = None
-    inquiry_draft: InquiryDraft | None = None
 
 
 class TradeMention(BaseModel):
@@ -311,8 +250,7 @@ def _prompt() -> str:
 async def interpret_question(question: str, *, context: str = "") -> Conditions:
     index = cards.default()
     candidates = cards.find(index, question, trades=["dobae"], k=8)
-    exact_card = bool(candidates and candidates[0].score == 1)
-    if exact_card:
+    if candidates and candidates[0].score == 1:
         candidates = []
     else:
         # 배경 설명과 질문이 나뉘면 카드 후보만 질문 문장으로 찾는다.
@@ -320,10 +258,7 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         questions = [sentence for sentence in sentences if sentence.rstrip().endswith(("?", "？"))]
         if len(sentences) > 1 and len(questions) == 1:
             candidates = cards.find(index, questions[0], trades=["dobae"], k=8) or candidates
-    examples = [
-        (match.card.keys[0][:42], " ".join(sentence.text for sentence in match.card.answer)[:320])
-        for match in candidates
-    ]
+    examples = [(match.card.keys[0][:42], match.card.answer[0].text[:32]) for match in candidates]
     payload: dict[str, object] = {"질문": question}
     detected_trades = trades_in(question)
     trade_candidates = (
@@ -392,60 +327,18 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
     request = parsed.request
     lookup_text = None
     preferred_cards = ()
-    search_conditions: dict[tuple[str, str, str | None], SearchCondition] = {}
-    evidence_focus = None
     definition_only = duration_only = False
     old_material = new_material = None
     surface_preparation = None
-    furniture_action = None
-    requested_work = None
-    problem_area = None
-    scope_needs_confirmation = False
-    surface_needs_confirmation = False
-    surface_kind = None
-    inspection_draft = None
-    inquiry_draft = None
     if request and (quote := request.quote.strip()) and quote in question:
-        if request.inquiry_draft:
-            inquiry = {
-                name: value.strip()
-                if value and value.strip() in question and len(value.strip()) <= 160
-                else None
-                for name, value in request.inquiry_draft.model_dump().items()
-            }
-            if inquiry["quote"]:
-                inquiry_draft = InquiryDraft.model_validate(inquiry)
-        draft = request.inspection_draft
-        if draft:
-            valid = {
-                name: value.strip()
-                if value and value.strip() in question and len(value.strip()) <= 160
-                else None
-                for name, value in draft.model_dump().items()
-            }
-            if valid["quote"] and valid["observation"]:
-                inspection_draft = InspectionDraft.model_validate(valid)
-        surface_quote = (request.surface_quote or "").strip()
-        if surface_quote and surface_quote in question:
-            surface_kind = request.surface_kind
-        surface_needs_confirmation = request.surface_needs_confirmation and not surface_kind
-        area = (request.problem_area or "").strip()
-        if area and len(area) <= 100 and area in question:
-            problem_area = area
-        scope_needs_confirmation = request.scope_needs_confirmation and not problem_area
         lookup_text = " ".join(request.question.split())[:80] or None
         if lookup_text:
             definition_only = request.definition_only
             duration_only = request.duration_only
-            work = (request.requested_work or "").strip()
-            if work in question and re.fullmatch(r"[가-힣A-Za-z· /-]{1,48}", work):
-                requested_work = work
             if tile_surface is None:
                 tile_surface = request.tile_surface
-            if furniture is None and (request.furniture_handling or request.furniture_action):
+            if furniture is None and request.furniture_handling:
                 furniture = True
-            if furniture:
-                furniture_action = request.furniture_action
             inspection_location |= request.inspection_location
             surface_preparation = request.surface_preparation
             if request.existing_wallpaper and request.existing_wallpaper in question:
@@ -457,34 +350,6 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
                 for i in dict.fromkeys(request.card_indices[:3])
                 if 0 <= i < len(candidates)
             )
-            for condition in request.search_conditions[:6]:
-                source = condition.quote.strip()
-                if not source or source not in question:
-                    continue
-                # 검색할 확인 사항만 용어를 정리하고, 대상·바탕·시점은 원문 조건을 보존한다.
-                term = source
-                site_check = None
-                work_stage = None
-                if condition.kind == "check":
-                    term = " ".join((condition.term or "").split())
-                    work_stage = condition.work_stage
-                    item = " ".join((condition.site_check or "").split())
-                    if re.fullmatch(r"[가-힣A-Za-z·, /-]{1,80}", item):
-                        site_check = item
-                if term and len(term) <= 80:
-                    search_conditions.setdefault(
-                        (condition.kind, term, work_stage),
-                        SearchCondition(
-                            kind=condition.kind,
-                            quote=source,
-                            term=term,
-                            site_check=site_check,
-                            work_stage=work_stage,
-                        ),
-                    )
-            focus = " ".join((request.evidence_focus or "").split())
-            if 0 < len(focus) <= 40 and any(c.kind == "check" for c in search_conditions.values()):
-                evidence_focus = focus
     if not lookup_text and contextual_trades and (facts or requested_trades):
         # 요청 공종과 배경만 구분된 경우에도 검색에 원문을 이어서 쓴다.
         lookup_text = question
@@ -500,11 +365,7 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
             2 <= len(names) <= 4
             and len(subjects) == len(names)
             and "" not in subjects
-            and all(
-                len(name) <= 24
-                and (name in quote or (candidate.criteria and name in observed_context))
-                for name in names
-            )
+            and all(len(name) <= 24 and name in quote for name in names)
         ):
             comparison = candidate.model_copy(
                 update={"materials": names, "criteria": list(dict.fromkeys(candidate.criteria))}
@@ -522,8 +383,7 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         moisture=any(values.get(key) is True for key in ("moisture", "mold", "water_mark")),
         observed_moisture=values.get("moisture"),
         furniture="가구" if furniture else None,
-        furniture_action=furniture_action,
-        one_wall=values.get("one_wall"),
+        one_wall=values.get("one_wall", False),
         ceiling_excluded=ceiling_excluded is True,
         ceiling_included=ceiling_excluded is False,
         small_room=values.get("small_room", False),
@@ -534,26 +394,14 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         new_wallpaper=new_material,
         uncertain=uncertain,
         lookup_text=lookup_text,
-        requested_work=requested_work,
         preferred_cards=preferred_cards,
         definition_only=definition_only,
         duration_only=duration_only,
         requested_trades=requested_trades,
         contextual_trades=contextual_trades,
         inspection_location=inspection_location,
-        scope_needs_confirmation=scope_needs_confirmation,
-        problem_area=problem_area,
-        surface_needs_confirmation=surface_needs_confirmation,
-        surface_kind=surface_kind,
-        inspection_draft=inspection_draft,
-        inquiry_draft=inquiry_draft,
         comparison=comparison,
         needs_clarification=not (lookup_text or facts or comparison),
-        search_conditions=tuple(search_conditions.values()),
-        cards_reviewed=not exact_card
-        and bool(candidates or evidence_focus)
-        and any(c.kind == "check" for c in search_conditions.values()),
-        evidence_focus=evidence_focus,
     )
 
 
@@ -568,7 +416,9 @@ def conditions_for(kb: KB, question: str) -> Conditions:
 def read_conditions(question: str) -> Conditions:
     lifting = False
     water_mark = mold = None
-    moisture = False
+    other_moisture = False
+    observed_moisture = None
+    uncertain = set()
     for clause in _CLAUSE.split(question):
         wallpaper = _WALLPAPER.search(clause)
         if wallpaper and not lifting:
@@ -588,7 +438,18 @@ def read_conditions(question: str) -> Conditions:
                 water_mark = present
             if "곰팡이" in group[0]:
                 mold = present
-            moisture |= present
+            if re.search(r"결로|누수", group[0]):
+                other_moisture = present
+        wet_events = [
+            *((match.end(), True) for match in _WET_OBSERVED.finditer(clause)),
+            *((match.end(), False) for match in _WET_NEGATED.finditer(clause)),
+            *((match.end(), None) for match in _WET_UNCERTAIN.finditer(clause)),
+        ]
+        for _, observed_moisture in sorted(wet_events, key=lambda item: item[0]):
+            if observed_moisture is None:
+                uncertain.add("moisture")
+            else:
+                uncertain.discard("moisture")
 
     furniture = FURNITURE.search(question) if _LIVING.search(question) else None
     one_wall = ONE_WALL.search(question)
@@ -596,7 +457,9 @@ def read_conditions(question: str) -> Conditions:
         lifting=lifting,
         water_mark=water_mark,
         mold=mold,
-        moisture=moisture,
+        moisture=mold is True or water_mark is True or other_moisture or observed_moisture is True,
+        observed_moisture=observed_moisture,
+        uncertain=frozenset(uncertain),
         furniture=furniture[0] if furniture else None,
         one_wall=bool(
             one_wall and re.match(r"\s*만(?!\s*(?:말고|아니라|빼고))", question[one_wall.end() :])
@@ -604,4 +467,32 @@ def read_conditions(question: str) -> Conditions:
         ceiling_excluded=bool(_CEILING_EXCLUDED.search(question)),
         small_room=bool(re.search(r"작은\s*방", question)),
         tile_surface=bool(TILE_SURFACE.search(question)),
+    )
+
+
+def water_mark_choice(previous: str, value: str) -> Conditions | None:
+    """물자국 확인 슬롯의 짧은 답을 이전 고객 관찰에 적용한다."""
+    choices = {
+        "있어요": True,
+        "없어요": False,
+        "아직 몰라요": None,
+        "네": True,
+        "아니요": False,
+        "모르겠어요": None,
+    }
+    reply = value.strip()
+    if reply not in choices:
+        return None
+    prior = read_conditions(previous)
+    water_mark = choices[reply]
+    uncertain = set(prior.uncertain)
+    if water_mark is None:
+        uncertain.add("water_mark")
+    else:
+        uncertain.discard("water_mark")
+    return replace(
+        prior,
+        water_mark=water_mark,
+        moisture=prior.mold is True or water_mark is True or prior.observed_moisture is True,
+        uncertain=frozenset(uncertain),
     )

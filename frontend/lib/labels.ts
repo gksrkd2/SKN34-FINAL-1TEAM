@@ -41,9 +41,9 @@ export const budgetLabel = (k: string | null | undefined) => BUDGETS.find((b) =>
 export const mokLabel = (k: string) => MOK_ITEMS.find((m) => m.key === k)?.label ?? k;
 export const gradeLabel = (k: string | null | undefined) => DOBAE_GRADES.find((g) => g.key === k)?.label ?? "벽지 미정";
 
-export const tradeLabel = (k: string) => (k === "dobae" ? "도배" : k === "mokgong" ? "목공" : k);
+export const tradeLabel = (k: string) => (k === "dobae" ? "도배" : k === "mokgong" ? "목공" : k === "floor" ? "마루" : k === "tile" ? "타일" : k);
 /** 공정별 기능공 이름 (공정표 '기간은 이렇게 계산해요') */
-export const crewLabel = (k: string) => (k === "dobae" ? "도배공" : k === "mokgong" ? "목수" : "기능공");
+export const crewLabel = (k: string) => (k === "dobae" ? "도배공" : k === "mokgong" ? "목수" : k === "floor" ? "마루 기사" : k === "tile" ? "타일 기사" : "기능공");
 
 /** 견적 줄 포함 상태 6종 (AGENTS.md 3장). 합계에는 '포함'과 '따로 계산'만 들어간다 */
 export const LINE_STATES: Record<string, string> = {
@@ -59,8 +59,8 @@ export function priceVerLabel(v: string) {
   return m ? `${m[1]} ${m[2] === "1" ? "상반기" : "하반기"}` : v;
 }
 
-/** 고객 화면의 공정 순서: 공사 순서(목공 → 도배). 탭 · 공정별 상태 · 공정표 · 공사 이름이 같이 쓴다 */
-export const TRADE_ORDER = ["mokgong", "dobae"] as const;
+/** 고객 화면의 공정 순서: 공사 순서(목공 → 타일 → 마루 → 도배). 탭 · 공정별 상태 · 공정표 · 공사 이름이 같이 쓴다 */
+export const TRADE_ORDER = ["mokgong", "tile", "floor", "dobae"] as const;
 
 /** 이동 경로 · 서류 머리의 공사 이름: "서울 노원구 · 목공 · 도배" */
 export function projectTitle(region: string, trades: string[]) {
@@ -132,7 +132,7 @@ export const CONTACT_WAY: Record<ContactMethod, string> = { phone: "전화로 �
 export const DECLINE_LABEL: Record<"full" | "out_of_area" | "other", string> = { full: "일정이 꽉 찼어요", out_of_area: "지역 밖이에요", other: "그 밖" };
 
 // ── v3 실측 일정 상태 이름표(copy-guide 1.9 · data-model visits.status). 같은 일을 보는 쪽마다 다르게 불러요.
-// tone은 상태 칩(components/ui/StateTag, N4 C) 아이콘: todo ● 할 일 · wait ○ 기다림 · ok ✓ 일정 · 확정 · done – 끝남 · late ! 기한 지남
+// tone은 상태 칩(components/ui/StateTag, N4 C) 아이콘: todo ● 고객 요청 · wait ○ 대기 · ok ✓ 확정 · done – 끝난 일 · late ! 기한 지남
 // copy-guide에 말이 없는 상태(취소 · 안 옴)는 W13 꼴(짧은 명사)로 붙인 잠정 말이에요.
 export type StateTone = "todo" | "wait" | "ok" | "done" | "late";
 export type VisitStatus = "requested" | "offered" | "picked" | "proposed" | "booked" | "visited" | "quoted" | "chosen" | "declined" | "expired" | "cancelled" | "no_show" | "closed";
@@ -142,8 +142,8 @@ export const VISIT_STATE_CUSTOMER: Record<VisitStatus, StateText> = {
   offered: { label: "날짜 고를 차례", tone: "todo" },
   picked: { label: "수락 기다림", tone: "wait" },
   proposed: { label: "다른 날 제안 옴", tone: "todo" },
-  booked: { label: "확정", tone: "ok" },
-  visited: { label: "실측 견적서 기다림", tone: "wait" },
+  booked: { label: "실측 예정", tone: "ok" },
+  visited: { label: "견적서 기다림", tone: "wait" },
   quoted: { label: "실측 견적서 받음", tone: "ok" },
   chosen: { label: "업체 확정", tone: "ok" },
   declined: { label: "못 받음", tone: "done" },
@@ -161,11 +161,11 @@ export const VISIT_STATE_VENDOR: Record<VisitStatus, StateText> = {
   visited: { label: "견적서 올리기", tone: "todo" },
   quoted: { label: "견적서 보냄", tone: "wait" },
   chosen: { label: "업체 확정", tone: "ok" },
-  declined: { label: "끝남", tone: "done" },
+  declined: { label: "못 받음", tone: "done" },
   expired: { label: "답 기한 지남", tone: "late" },
-  cancelled: { label: "끝남", tone: "done" },
+  cancelled: { label: "고객이 취소", tone: "done" },
   no_show: { label: "안 옴 알림", tone: "late" },
-  closed: { label: "끝남", tone: "done" },
+  closed: { label: "요청 닫힘", tone: "done" },
 };
 /** 작업함 · 실측 일정 상태 칩 말. 모르는 값은 영어를 보이지 않고 '확인 중'으로 */
 export function visitState(status: string, side: "customer" | "vendor"): StateText {

@@ -49,16 +49,7 @@ def test_dobae_turn_uses_question_prompt_instead_of_rewriting(monkeypatch):
     async def fake(role, schema, messages):
         calls.append(messages)
         assert schema is QuestionOutput
-        return schema.model_validate(
-            {
-                "facts": [],
-                "request": {"question": q, "quote": q, "card_indices": []},
-                "trade_mentions": [
-                    {"trade": "tile", "role": "context", "quote": "타일 위에"},
-                    {"trade": "dobae", "role": "requested", "quote": "도배할 수 있나요"},
-                ],
-            }
-        )
+        return schema.model_validate({"facts": [], "request": None})
 
     monkeypatch.setattr(llm, "structured", fake)
     ctx = TurnContext(user_id=uuid.UUID(int=0), today=date(2026, 11, 19), mode="llm")

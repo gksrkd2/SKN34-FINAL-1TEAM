@@ -4,7 +4,7 @@
 // 저장 → PUT /vendor/profile(updated_at으로 먼저 저장한 곳이 있으면 409). 통화 시작 · 끝은 한 칸에 한 줄씩(8판).
 import { useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Main, PageHead } from "@/components/site/Frame";
+import { Main } from "@/components/site/Frame";
 import { BottomBar } from "@/components/ui/BottomBar";
 import { Button } from "@/components/ui/Button";
 import { ChoiceChips } from "@/components/ui/ChoiceChip";
@@ -17,7 +17,6 @@ import { errorText } from "@/lib/backend/client";
 import { CONTACT_LABEL, type ContactMethod } from "@/lib/labels";
 import { send } from "../send";
 import { TAX_KINDS } from "../text";
-import { Group, Small } from "../ui/parts";
 import { Segmented } from "@/components/ui/Segmented";
 import { Switch } from "@/components/ui/Switch";
 import { profileBody } from "./body";
@@ -46,8 +45,9 @@ export function BasicForm({ profile, regions, tabs }: { profile: ProfileV3; regi
   const [refund, setRefund] = useState(profile.visit_fee_refund);
   const [contact, setContact] = useState<ContactMethod>((profile.contact_method as ContactMethod) ?? "phone");
   const [contactUrl, setContactUrl] = useState(profile.contact_url ?? "");
-  const [callStart, setCallStart] = useState(profile.call_start ?? "09:00");
-  const [callEnd, setCallEnd] = useState(profile.call_end ?? "18:00");
+  // 서버 시각은 '09:00:00'이라 고르기 칸 값('09:00')에 맞게 앞 5자만 써요
+  const [callStart, setCallStart] = useState((profile.call_start ?? "09:00").slice(0, 5));
+  const [callEnd, setCallEnd] = useState((profile.call_end ?? "18:00").slice(0, 5));
   const [tax, setTax] = useState<Tax>((profile.tax_kind as Tax) ?? "general");
   const [instant, setInstant] = useState(profile.instant_default ?? true);
   const [cap, setCap] = useState(String(profile.visit_capacity ?? 2));
@@ -102,52 +102,96 @@ export function BasicForm({ profile, regions, tabs }: { profile: ProfileV3; regi
     }
   }
 
+  const saveBtn = (size: "md" | "lg", block = false) => <Button size={size} block={block} onClick={save} busy={busy}>{busy ? "저장하는 중" : "기본 정보 저장"}</Button>;
+  const timeOpts = TIMES.map((x) => ({ value: x, label: x }));
   return (
     <>
-      <Main narrow>
-        <PageHead title="업체 정보" crumbs={[{ label: "업체 정보", href: "/vendor/profile" }, { label: "기본" }]} />
-        {tabs}
-        <Group>
-          {hasIntro ? <Field label="한 줄 소개" maxLength={60} value={intro} onChange={(e) => setIntro(e.target.value)} /> : null}
-          <div className={s.areaRow}>
-            <ChoiceChips
-              multiple
-              legend="다니는 지역"
-              options={areas.map((a) => ({ value: `${a.sido}/${a.sgg}`, label: a.sgg }))}
-              value={areas.map((a) => `${a.sido}/${a.sgg}`)}
-              onChange={(next) => setAreas((xs) => xs.filter((a) => next.includes(`${a.sido}/${a.sgg}`)))}
-              error={err.areas}
-            />
-            <Button variant="text" icon="plus" onClick={() => setPickOpen(true)}>더하기</Button>
-          </div>
-        </Group>
-        <Group>
-          <Segmented legend="실측 출장비" options={[{ value: "free", label: "무료" }, { value: "paid", label: "받아요" }]} value={feeMode} onChange={(x) => { setFeeMode(x as "free" | "paid"); setErr((e) => ({ ...e, fee: undefined })); }} />
-          {feeMode === "paid" ? <Field ref={feeRef} label="출장비" unit="원" num inputMode="numeric" value={fee ? Number(fee).toLocaleString("ko-KR") : ""} error={err.fee} onChange={(e) => setFee(digits(e.target.value))} /> : null}
-          <Switch label="계약하면 출장비를 빼 줘요" desc="출장비를 받을 때만 켜요" checked={feeMode === "paid" && refund} onChange={setRefund} disabled={feeMode !== "paid"} />
-        </Group>
-        <Group>
-          <ChoiceChips legend="연락 방법" options={(Object.keys(CONTACT_LABEL) as ContactMethod[]).map((k) => ({ value: k, label: CONTACT_LABEL[k] }))} value={contact} onChange={(x) => setContact(x as ContactMethod)} />
-          {needUrl ? <Field ref={urlRef} label={contact === "kakao" ? "카카오톡 채널 주소" : "홈페이지 상담 주소"} optional type="url" inputMode="url" maxLength={300} value={contactUrl} error={err.url} onChange={(e) => setContactUrl(e.target.value)} /> : null}
-          <SelectField label="통화 시작" options={TIMES.map((t) => ({ value: t, label: t }))} value={callStart} onChange={(e) => { setCallStart(e.target.value); setErr((x) => ({ ...x, call: undefined })); }} />
-          <SelectField label="통화 끝" options={TIMES.map((t) => ({ value: t, label: t }))} value={callEnd} error={err.call} onChange={(e) => { setCallEnd(e.target.value); setErr((x) => ({ ...x, call: undefined })); }} />
-        </Group>
-        <Group>
-          <Segmented legend="세금" options={TAX_KINDS as { value: Tax; label: string }[]} value={tax} onChange={(x) => setTax(x as Tax)} />
-          {tax === "simplified" ? <Small>간이과세는 부가세를 따로 붙이지 않아요. 단가 · 견적 금액을 받을 금액 그대로 넣어요.</Small> : null}
-          <Field label="실내건축업 등록" optional maxLength={60} value={license} hint="비우면 고객 화면에 보이지 않아요" onChange={(e) => setLicense(e.target.value)} />
-          <Field label="보험" optional maxLength={60} value={insurance} onChange={(e) => setInsurance(e.target.value)} />
-        </Group>
-        <Group>
-          <Switch label="고객이 고르면 바로 확정" desc="기간을 답할 때 처음 켜 둘 값이에요. 요청마다 바꿀 수 있어요." checked={instant} onChange={setInstant} />
-          <Segmented legend="한 반나절에 받을 실측 수" options={[{ value: "1", label: "1건" }, { value: "2", label: "2건" }, { value: "3", label: "3건" }]} value={cap} onChange={setCap} />
-          <Small>같은 반나절에 이만큼까지 고객이 고를 수 있어요. 시각은 확정 뒤 채팅으로 정해요.</Small>
-        </Group>
+      <Main>
+        <div className={s.head}>
+          <h1 className={s.title}>업체 정보</h1>
+          <div className={s.headTabs}>{tabs}</div>
+          <div className={s.headAct}>{saveBtn("md")}</div>
+        </div>
         {err.form ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err.form}</p> : null}
+        <div className={s.grid}>
+          <div className={s.col}>
+            <section className={s.card} aria-labelledby="pf-intro">
+              <h2 id="pf-intro" className={s.cardT}>소개와 지역</h2>
+              {hasIntro ? (
+                <label className={s.lab}>
+                  <span>한 줄 소개</span>
+                  <textarea className={s.area} maxLength={60} rows={3} value={intro} onChange={(e) => setIntro(e.target.value)} />
+                </label>
+              ) : null}
+              <div className={s.rowH}>
+                <span className={s.labT}>다니는 지역</span>
+                <span className={`${s.count} mj-num`}>{areas.length}곳</span>
+              </div>
+              <ul className={s.areaChips}>
+                {areas.map((a) => (
+                  <li key={`${a.sido}/${a.sgg}`}>
+                    <button type="button" className={s.areaChip} onClick={() => toggleArea(a.sido, a.sgg, false)} aria-label={`${a.label} 빼기`}>
+                      {a.sgg}<Icon name="close" size={12} />
+                    </button>
+                  </li>
+                ))}
+                <li><button type="button" className={s.addChip} onClick={() => setPickOpen(true)}><Icon name="plus" size={14} />더하기</button></li>
+              </ul>
+              {err.areas ? <p className={s.err} role="alert">{err.areas}</p> : null}
+            </section>
+          </div>
+
+          <div className={s.col}>
+            <section className={s.card} aria-labelledby="pf-fee">
+              <h2 id="pf-fee" className={s.cardT}>실측 출장비</h2>
+              <div className={s.feeRow}>
+                <Segmented legend="실측 출장비" hideLegend full options={[{ value: "free", label: "무료" }, { value: "paid", label: "받아요" }]} value={feeMode} onChange={(x) => { setFeeMode(x as "free" | "paid"); setErr((e) => ({ ...e, fee: undefined })); }} />
+                <label className={s.money}>
+                  <span className="mj-sr">출장비</span>
+                  <input ref={feeRef} className="mj-num" inputMode="numeric" disabled={feeMode !== "paid"} value={feeMode === "paid" && fee ? Number(fee).toLocaleString("ko-KR") : ""} placeholder="0" onChange={(e) => setFee(digits(e.target.value))} />
+                  <span>원</span>
+                </label>
+              </div>
+              {err.fee ? <p className={s.err} role="alert">{err.fee}</p> : null}
+              <Switch label="계약하면 출장비를 빼 줘요" checked={feeMode === "paid" && refund} onChange={setRefund} disabled={feeMode !== "paid"} />
+            </section>
+            <section className={s.card} aria-labelledby="pf-tax">
+              <h2 id="pf-tax" className={s.cardT}>세금과 자격</h2>
+              <Segmented legend="세금" hideLegend full options={TAX_KINDS as { value: Tax; label: string }[]} value={tax} onChange={(x) => setTax(x as Tax)} />
+              <Field label="실내건축업 등록" optional maxLength={60} value={license} onChange={(e) => setLicense(e.target.value)} />
+              <Field label="보험" optional maxLength={60} value={insurance} onChange={(e) => setInsurance(e.target.value)} />
+            </section>
+          </div>
+
+          <div className={s.col}>
+            <section className={s.card} aria-labelledby="pf-contact">
+              <h2 id="pf-contact" className={s.cardT}>연락 방법</h2>
+              <div className={s.contacts} role="group" aria-label="연락 방법">
+                {(Object.keys(CONTACT_LABEL) as ContactMethod[]).map((k) => (
+                  <button key={k} type="button" className={s.cBtn} aria-pressed={contact === k} onClick={() => setContact(k)}>{CONTACT_LABEL[k]}</button>
+                ))}
+              </div>
+              {needUrl ? <Field ref={urlRef} label={contact === "kakao" ? "카카오톡 채널 주소" : "홈페이지 상담 주소"} optional type="url" inputMode="url" maxLength={300} value={contactUrl} error={err.url} onChange={(e) => setContactUrl(e.target.value)} /> : null}
+              <div>
+                <span className={s.labT}>통화 가능 시간</span>
+                <div className={s.times}>
+                  <SelectField label="통화 시작" hideLabel options={timeOpts} value={callStart} onChange={(e) => { setCallStart(e.target.value); setErr((x) => ({ ...x, call: undefined })); }} />
+                  <span aria-hidden="true">~</span>
+                  <SelectField label="통화 끝" hideLabel options={timeOpts} value={callEnd} onChange={(e) => { setCallEnd(e.target.value); setErr((x) => ({ ...x, call: undefined })); }} />
+                </div>
+                {err.call ? <p className={s.err} role="alert">{err.call}</p> : null}
+              </div>
+            </section>
+            <section className={s.card} aria-label="실측 받기">
+              <Switch label="고객이 고르면 바로 확정" checked={instant} onChange={setInstant} />
+              <Segmented legend="한 반나절에 받을 실측 수" full options={[{ value: "1", label: "1건" }, { value: "2", label: "2건" }, { value: "3", label: "3건" }]} value={cap} onChange={setCap} />
+            </section>
+          </div>
+        </div>
       </Main>
-      <BottomBar>
-        <Button size="lg" block onClick={save} busy={busy}>{busy ? "저장하는 중" : "저장"}</Button>
-      </BottomBar>
+      <div className={s.phoneBar}>
+        <BottomBar>{saveBtn("lg", true)}</BottomBar>
+      </div>
 
       <Sheet open={pickOpen} onClose={() => setPickOpen(false)} title="다니는 지역 더하기">
         <SelectField label="시 · 도" options={regions.map((r) => ({ value: r.id, label: r.name }))} value={sido} onChange={(e) => setSido(e.target.value)} />
@@ -161,7 +205,7 @@ export function BasicForm({ profile, regions, tabs }: { profile: ProfileV3; regi
             onChange={(next) => g.items.forEach((it) => toggleArea(sido, it, next.includes(it)))}
           />
         ))}
-        <Small>고른 지역 {areas.length}곳 · 저장을 눌러야 바뀌어요.</Small>
+        <p className={s.picked}>고른 지역 {areas.length}곳</p>
       </Sheet>
     </>
   );

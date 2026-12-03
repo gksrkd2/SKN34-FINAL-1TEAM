@@ -7,6 +7,10 @@
 .eb { font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); color: var(--mj-text-sub); line-height: var(--mj-lh-ui); }
 .sm { font-size: var(--mj-type-caption); color: var(--mj-text-mute); line-height: var(--mj-lh-ui); max-width: var(--mj-read-max); }
 .red { color: var(--mj-danger); font-weight: var(--mj-weight-semibold); }
+/* 기한 알약 */
+.due { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 6px 12px; border-radius: var(--mj-radius-pill); background: var(--mj-fill); color: var(--mj-text-sub); font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); }
+.dueNear { background: var(--mj-primary-weak); color: var(--mj-on-primary-weak); }
+.dueOver { background: var(--mj-danger-weak); color: var(--mj-on-danger-weak); }
 
 /* 줄 목록 */
 .rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; min-width: 0; }
@@ -28,8 +32,8 @@
 
 /* 사진 칸 */
 .pics { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-@media (min-width: 768px) { .pics { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (min-width: 1024px) { .pics { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+/* 좁은 옆 칸에서도 사진이 작아지지 않게 칸 너비로 맞춰요(PhotoGrid와 같은 규칙) */
+@media (min-width: 768px) { .pics { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); } }
 .pic { position: relative; aspect-ratio: 1; border-radius: var(--mj-radius-field); overflow: hidden; background: var(--mj-fill); }
 .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ph { display: grid; place-items: center; width: 100%; height: 100%; color: var(--mj-text-mute); }

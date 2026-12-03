@@ -1,5 +1,6 @@
 """가견적 · 견적서 '표준견적서보다 몇 %'의 기준 = 화면이 보여 주는 그 공정 표준견적서(#252 리뷰).
-도배 · 목공 한쪽이라도 부분 공사이거나 목공만 하는 공사는 화면이 공공 기준이라, 기준도 공공 기준이에요."""
+도배가 있으면 화면 · 기준 모두 시장 단가예요. 부분 공사도 고른 공간 몫으로 센 시장 단가(2026-11-30).
+목공만 하는 공사도 시장 단가예요(2026-12-01)."""
 
 import pytest
 
@@ -15,12 +16,14 @@ MOK_PART = {"mokgong_scope": "partial", "mokgong_spaces": ["master", "living"]}
     ("trades", "dobae", "mok", "want"),
     [
         ({"dobae"}, "full", None, True),
-        ({"dobae"}, "partial", None, False),
+        ({"dobae"}, "partial", None, True),  # 부분도 공간 몫 시장 단가
         ({"dobae", "mokgong"}, "full", "full", True),
-        ({"dobae", "mokgong"}, "full", "partial", False),  # 리뷰가 본 경우
-        ({"dobae", "mokgong"}, "partial", "full", False),  # 같은 원인 반대쪽
-        ({"mokgong"}, None, "full", False),  # 목공만: 화면은 공공 기준
-        ({"mokgong"}, None, "partial", False),
+        ({"dobae", "mokgong"}, "full", "partial", True),
+        ({"dobae", "mokgong"}, "partial", "full", True),
+        ({"mokgong"}, None, "full", True),  # 목공만도 시장 단가(2026-12-01)
+        ({"mokgong"}, None, "partial", True),
+        ({"floor"}, None, None, True),
+        ({"tile"}, None, None, False),  # 시장 단가 자료가 없는 공정
     ],
 )
 def test_screen_market_rule(trades, dobae, mok, want):
@@ -72,21 +75,41 @@ def test_vendor_basis_equals_screen_standard(api, name):
 
 
 def test_mokgong_only_basis_equals_screen_standard(api):
-    """목공만 하는 공사: 화면은 공공 기준 표준견적서라 % 기준도 공공 기준(시장 단가로 세던 것)"""
+    """목공만 하는 공사: 화면 · % 기준 모두 시장 단가(2026-12-01)"""
     signup(api, "mok-only@mitjip.test")
     r = create(api, v2_body(trades={"mokgong": {"spaces": ["a"], "items": ["molding", "base"]}}))
     assert r.status_code == 201, r.text
     pid = r.json()["id"]
-    assert api.get(f"/v2/projects/{pid}/market-quote").json() is None
+    assert api.get(f"/v2/projects/{pid}/market-quote").json() is not None
     assert basis(api, pid, "mokgong") == screen_standard(api, pid, "mokgong")
 
 
-def test_reviewed_case_dobae_basis_is_public_standard(api):
-    """리뷰 재현: 도배 전체 + 목공 부분이면 도배 % 기준이 화면 도배 표준견적서(공공 기준)와 같고, 시장 단가보다 작아요"""
+def test_reviewed_case_is_market_on_both_sides(api):
+    """리뷰 재현(도배 전체 + 목공 부분): 이제 화면 · % 기준 모두 시장 단가예요.
+    도배는 전체라 도배만 하는 공사와 같은 금액, 목공은 고른 공간 몫이라 전체 목공보다 작아요"""
     signup(api, "review@mitjip.test")
     pid = create(api, {**HOME, "mokgong": ["door", "molding"], **MOK_PART}).json()["id"]
-    st = {t["trade"]: t["total"] for t in api.get(f"/projects/{pid}/standard").json()["trades"]}
-    assert basis(api, pid, "dobae") == st["dobae"]
-    signup(api, "dobae-full@mitjip.test")
+    parts = {
+        x["trade"]: x["quote"]["total"]
+        for x in api.get(f"/v2/projects/{pid}/market-quotes").json()["parts"]
+    }
+    assert basis(api, pid, "dobae") == parts["dobae"]
+    assert basis(api, pid, "mokgong") == parts["mokgong"]
+    full = create(api, {**HOME, "mokgong": ["door", "molding"]}).json()["id"]
+    full_parts = {
+        x["trade"]: x["quote"]["total"]
+        for x in api.get(f"/v2/projects/{full}/market-quotes").json()["parts"]
+    }
+    assert parts["dobae"] == full_parts["dobae"] and parts["mokgong"] < full_parts["mokgong"]
+
+
+def test_partial_dobae_is_market_times_space_share(api):
+    """도배 부분(거실 · 주방 벽): 시장 단가 parts가 와서 화면 · 기준이 같고, 전체보다 작아요"""
+    signup(api, "part@mitjip.test")
+    pid = create(api, PART).json()["id"]
+    parts = api.get(f"/v2/projects/{pid}/market-quotes").json()["parts"]
+    assert [x["trade"] for x in parts] == ["dobae"]
+    assert "고른 공간 몫" in parts[0]["quote"]["area_note"]
     full = create(api, HOME).json()["id"]
-    assert basis(api, full, "dobae") > st["dobae"]  # 도배만 전체면 시장 단가(더 큼)
+    whole = api.get(f"/v2/projects/{full}/market-quotes").json()["parts"][0]["quote"]["total"]
+    assert 0 < parts[0]["quote"]["total"] < whole

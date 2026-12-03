@@ -78,7 +78,6 @@ function Compare({ title, table }: { title: string; table: AiTable }) {
           </dl>
         </div>
       ))}
-      {table.sources.length ? <p className={s.sources}>출처 · {table.sources.slice(0, 3).join(" · ")}</p> : null}
     </section>
   );
 }
@@ -126,7 +125,6 @@ export function AiAnswer({ answer, projectId, onPick }: { answer: Answer; projec
   const lead = answer.lead || (lifted ? answer.sections[0].sentences[0] : "");
   return (
     <div className={s.answer}>
-      <p className={s.notice}>{answer.notice}</p>
       {lead ? <p className={s.lead}>{lead}</p> : null}
       {answer.sections.map((sec, i) => (
         <div key={i} className={s.section}>
@@ -134,9 +132,6 @@ export function AiAnswer({ answer, projectId, onPick }: { answer: Answer; projec
           {(lifted && i === 0 ? sec.sentences.slice(1) : sec.sentences).map((t, j) => <p key={j}>{t}</p>)}
           {sec.caution ? <p className={s.caution}><b>주의</b>{sec.caution}</p> : null}
           {sec.tip ? <p className={s.tip}><b>팁</b>{sec.tip}</p> : null}
-          {sec.sources.length ? (
-            <p className={s.sources}>출처 · {Array.from(new Set(sec.sources.map((x) => x.title))).slice(0, 3).join(" · ")}</p>
-          ) : null}
         </div>
       ))}
       {answer.unknown.map((t, i) => <p key={`u${i}`} className={s.unknown}>{t}</p>)}

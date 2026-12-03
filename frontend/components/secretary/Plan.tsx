@@ -27,7 +27,40 @@ export const MOK_TODO: Record<number, string[]> = {
   6: ["가구와 짐을 벽 · 문에서 떼어 두기", "추가 금액은 사진과 이유를 먼저 받기"],
   7: ["이음새 · 모서리 · 문 여닫힘 확인", "리뷰 남기기"],
 };
+/** 타일 플랜 할 일(공정 탭). 타일은 도배 전에 해요 */
+export const TILE_TODO: Record<number, string[]> = {
+  0: ["현관 · 베란다 바닥 · 주방 벽 타일 사진 찍어 두기", "깨지거나 들뜬 타일 · 줄눈 곰팡이 보기"],
+  1: ["타일 표준견적서 줄을 한 번 읽어 보기", "기존 타일 철거는 실측 뒤에 정해져요"],
+  2: ["가견적만 보지 말고 후기 · 시공 수도 보기", "타일은 도배 전에 해요. 도배 업체 일정과 같이 보기"],
+  3: ["실측 날 집에 있을 사람 정하기", "타일 크기 · 색 · 줄눈 색을 업체에 물어보기"],
+  4: ["철거 · 폐기물이 견적서에 들어 있는지", "줄눈 · 실리콘 마감이 들어 있는지"],
+  5: ["관리사무소에 공사 신고(소음 나는 날)", "엘리베이터 보양 예약"],
+  6: ["현관 · 베란다 짐을 옮겨 두기", "추가 금액은 사진과 이유를 먼저 받기"],
+  7: ["들뜬 타일 · 줄눈 빠진 곳 · 물 고임 확인", "리뷰 남기기"],
+};
+/** 마루 플랜 할 일(공정 탭) */
+export const FLOOR_TODO: Record<number, string[]> = {
+  0: ["지금 바닥 사진 찍어 두기", "들뜨거나 꺼진 곳 · 물 자국 보기"],
+  1: ["마루 표준견적서 줄을 한 번 읽어 보기", "기존 바닥 철거 · 바닥 고르기는 실측 뒤에 정해져요"],
+  2: ["가견적만 보지 말고 후기 · 시공 수도 보기", "마루는 도배 전에 깔아요. 도배 업체 일정과 같이 보기"],
+  3: ["실측 날 집에 있을 사람 정하기", "마루 색 · 두께를 업체에 물어보기"],
+  4: ["철거 · 폐기물이 견적서에 들어 있는지", "걸레받이 · 문턱 마감이 들어 있는지"],
+  5: ["관리사무소에 공사 신고(소음 나는 날)", "엘리베이터 보양 예약"],
+  6: ["가구와 짐을 바닥에서 옮겨 두기", "추가 금액은 사진과 이유를 먼저 받기"],
+  7: ["들뜬 곳 · 이음새 · 벽 쪽 틈 확인", "리뷰 남기기"],
+};
 const KEY = (scope: string) => `mj_plan_todo_${scope}`;
+/** 플랜 맨 위 '지금 할 일' 띠(12/2 결정 4-C, #286): 지금 단계에서 할 일 하나 */
+export const NOW_TASK: Record<number, [string, string]> = {
+  0: ["우리 집 정보 적기", "넓이 · 공종별 질문"],
+  1: ["시장견적서 보기", "줄별 내역 · 근거"],
+  2: ["업체 고르기", "공정마다 3곳까지 · 정렬 · 필터"],
+  3: ["실측 날짜 수락", "업체가 된다고 한 날 중에서"],
+  4: ["견적서 확인 · 업체 확정", "확인해야 비교에 들어가요"],
+  5: ["공사 날짜 수락", "마루는 다른 공사와 같은 날 안 돼요"],
+  6: ["공사 전 할 일", "관리사무소 신고 · 이웃 안내"],
+  7: ["리뷰 쓰기", "공사한 업체"],
+};
 
 export function Plan({ now, scope, open, render, auto, tab: shown, onTab, extra, title = "내 도배 플랜", todo = TODO }: {
   /** 보드 이름(공정 탭이면 '내 목공 플랜') */
@@ -66,6 +99,7 @@ export function Plan({ now, scope, open, render, auto, tab: shown, onTab, extra,
   const left = todos.filter((t) => !done[`${tab}:${t}`]).length;
   return (
     <aside id="jj-board" className={open ? `${s.plan} ${s.planOpen}` : s.plan} aria-label={title}>
+      {NOW_TASK[Math.min(now, 7)] ? <div className={s.nowb} role="status"><small>지금 할 일</small><b>{NOW_TASK[Math.min(now, 7)][0]}</b><span>{NOW_TASK[Math.min(now, 7)][1]}</span></div> : null}
       <h2 className={s.planT}>{title} <Badge tone="mute">{Math.min(now + 1, 8)}/8 단계</Badge>{extra ? <span className={s.planExtra}>{extra}</span> : null}</h2>
       <div className={s.tabs} role="tablist" aria-label="플랜 단계">
         {PLAN_STEPS.map((label, i) => (

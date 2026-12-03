@@ -22,7 +22,7 @@ type Result = Schemas["CheckIn"]["result"];
 const NOTE_MAX = 300;
 const ORDER = ["checking", "fixing", "done"];
 /** 끝난 뒤 문제가 생기면 (공정마다) */
-const AFTER: Record<string, string> = { dobae: "벽지가 들뜨거나 이음매가 벌어지면", mokgong: "몰딩 · 걸레받이가 들뜨거나 틈이 생기면" };
+const AFTER: Record<string, string> = { dobae: "벽지가 들뜨거나 이음매가 벌어지면", mokgong: "몰딩 · 걸레받이가 들뜨거나 틈이 생기면", floor: "마루가 들뜨거나 이음새가 벌어지면", tile: "타일이 들뜨거나 줄눈이 빠지면" };
 
 type Props = {
   projectId: string;

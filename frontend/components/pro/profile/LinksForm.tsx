@@ -99,7 +99,7 @@ export function LinksForm({ profile, links, tabs }: { profile: ProfileV3; links:
         {err ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err}</p> : null}
       </Main>
       <BottomBar>
-        <Button size="lg" block onClick={save} busy={busy}>{busy ? "저장하는 중" : "저장"}</Button>
+        <Button size="lg" block onClick={save} busy={busy}>{busy ? "저장하는 중" : "링크 저장"}</Button>
       </BottomBar>
     </>
   );

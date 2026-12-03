@@ -9,9 +9,11 @@ import s from "./home.module.css";
 
 export type FirstDone = { prices: boolean; profile: boolean; links: boolean };
 
-export function FirstDay({ done, waiting }: { done: FirstDone; /** 답글 기다리는 리뷰 수 */ waiting?: number }) {
+export function FirstDay({ done, waiting, floorDone, tileDone }: { done: FirstDone; /** 답글 기다리는 리뷰 수 */ waiting?: number; /** 마루를 맡은 업체만: 마루 단가를 확인했나 */ floorDone?: boolean; /** 타일을 맡은 업체만: 타일 단가를 확인했나 */ tileDone?: boolean }) {
   const items = [
     { k: "prices", on: done.prices, t: "도배 단가 넣기", d: "견적서 줄마다 단가 · 다른 줄에 포함 · 빼기", href: "/vendor/prices/dobae" },
+    ...(floorDone === undefined ? [] : [{ k: "floor", on: floorDone, t: "마루 단가 넣기", d: "강마루 평당 · 데코타일 ㎡당 단가", href: "/vendor/prices/floor" }]),
+    ...(tileDone === undefined ? [] : [{ k: "tile", on: tileDone, t: "타일 단가 넣기", d: "현관 바닥 · 주방 벽 · 베란다 바닥 ㎡당 단가", href: "/vendor/prices/tile" }]),
     { k: "profile", on: done.profile, t: "업체 정보 · 시공 사례", d: "출장비 · 연락 방법 · 사진", href: "/vendor/profile?tab=basic" },
     { k: "links", on: done.links, t: "외부 리뷰 · 시공 사례 링크", d: "외부 리뷰 링크는 3개까지 · 관리자가 확인해요", href: "/vendor/profile?tab=links" },
   ];
@@ -19,7 +21,7 @@ export function FirstDay({ done, waiting }: { done: FirstDone; /** 답글 기다
   return (
     <>
       {left ? (
-        <Hero badge={<Badge tone="ok">승인됐어요</Badge>} title={<>고객에게 보일<br />준비를 해요</>} sub="단가를 넣고 확인하면 고객에게 가견적이 보여요." />
+        <Hero badge={<Badge tone="ok">승인됐어요</Badge>} title="고객에게 보일 준비를 해요" sub="단가를 넣고 확인하면 고객에게 가견적이 보여요." />
       ) : (
         <Hero title="업체 정보" sub="고객에게 보이는 단가 · 정보 · 링크를 여기서 고쳐요." />
       )}
@@ -28,11 +30,11 @@ export function FirstDay({ done, waiting }: { done: FirstDone; /** 답글 기다
           {items.map((x) => (
             <li key={x.k}>
               <Link className={s.ti} href={x.href}>
-                <span className={`${s.ck} ${x.on ? s.ckOn : ""}`} aria-hidden="true">{x.on ? <Icon name="check" size={14} strokeWidth={3} /> : null}</span>
                 <span className={s.tt}>
                   <b><span className="mj-sr">{x.on ? "마쳤어요, " : "아직 안 했어요, "}</span>{x.t}</b>
                   <span>{x.d}</span>
                 </span>
+                {x.on ? <span className={s.doneB} aria-hidden="true">완료</span> : null}
                 <Icon name="chevron-right" size={18} className={s.chev} />
               </Link>
             </li>
@@ -51,8 +53,9 @@ export function FirstDay({ done, waiting }: { done: FirstDone; /** 답글 기다
             <Link className={s.ti} href="/vendor/reviews">
               <span className={s.tt}>
                 <b>리뷰 · 답글</b>
-                <span>{waiting ? `답글 기다림 ${waiting}` : "고객이 리뷰를 쓰면 여기서 답글을 달아요"}</span>
+                <span>{waiting ? `답글 기다림 ${waiting}` : "고객이 쓴 리뷰에 답글"}</span>
               </span>
+              {waiting ? <span className={`${s.countB} mj-num`} aria-hidden="true">{waiting}</span> : null}
               <Icon name="chevron-right" size={18} className={s.chev} />
             </Link>
           </li>

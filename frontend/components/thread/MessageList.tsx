@@ -5,6 +5,7 @@
 import type { Message, ThreadVisit } from "@/lib/api/thread";
 import { timeSeoul } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
 import { iGa, slotText } from "@/components/visit/text";
 import { ChangeCard } from "./ChangeCard";
 import { systemText, toItems } from "./text";
@@ -48,6 +49,18 @@ export function MessageList({ messages, pending, role, title, projectId, visit, 
                   {mine ? null : <time dateTime={m.at} className={`${s.time} mj-num`}>{timeSeoul(m.at)}</time>}
                 </div>
                 {mine && change.status === "open" ? <p className={s.sys}>수락하기 전까지는 {slotText({ day: change.from_day, half: change.from_half })} 그대로예요</p> : null}
+              </div>
+            );
+          }
+          // 업체 화면: 취소 · 다른 업체 확정은 빨간 카드로(시안 2026-11-29)
+          if (role === "vendor" && (m.system_code === "visit_cancelled" || m.system_code === "other_chosen")) {
+            return (
+              <div key={it.key} className={s.alertCard}>
+                <span className={s.alertIc} aria-hidden="true"><Icon name="close" size={16} /></span>
+                <span className={s.alertTx}>
+                  <b>{systemText(m.system_code, m.body)}</b>
+                  <time dateTime={m.at} className="mj-num">{timeSeoul(m.at)}</time>
+                </span>
               </div>
             );
           }

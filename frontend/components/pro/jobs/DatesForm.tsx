@@ -2,7 +2,7 @@
 // 공사 날짜 올리기(V11 v_dates): 확정된 업체가 공사할 날을 하나씩 골라 보내요(시작 ~ 끝 범위가 아니에요).
 // 고른 날 수 = 견적서 공사 기간이어야 보내지고, 공휴일 · 겹침은 계산 엔진이 다시 봐요(422). → POST /vendor/jobs/{did}/dates(멱등 키).
 // 고객이 다른 날짜를 요청했으면(C52) 그 요청에 답하는 새 날짜예요(request_id).
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Main, PageHead } from "@/components/site/Frame";
 import { BottomBar } from "@/components/ui/BottomBar";
@@ -16,7 +16,7 @@ import { errorText } from "@/lib/backend/client";
 import { dateLong, dateSeoul, dueText, won } from "@/lib/format";
 import { enc, newKey, send } from "../send";
 import { Notice } from "@/components/ui/Notice";
-import { Group, Lead, Row, Rows, Small } from "../ui/parts";
+import { Due, Group, Lead, Row, Rows, Small } from "../ui/parts";
 import { visitTitle } from "../visit/facts";
 import { daysText } from "./days";
 import { AssistBox } from "../assist/AssistBox";
@@ -42,7 +42,8 @@ const CREW = [1, 2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: `${n}명`
 const CREW_OVER = "말씀하신 인원은 고를 수 없어요(6명까지). 인원을 다시 골라 주세요.";
 const DAYS_UNREAD = "말씀하신 날짜를 넣지 못했어요. 달력에서 공사할 날을 다시 골라 주세요.";
 
-export function DatesForm({ job, now }: { job: JobV3; now: string }) {
+export function DatesForm({ job, now, embedded = false }: { job: JobV3; now: string; /** 요청 흐름 페이지 안에 끼울 때: 머리 · Main 없이 */ embedded?: boolean }) {
+  const Wrap = embedded ? Fragment : Main;
   const router = useRouter();
   const toast = useToast();
   const v = job.visit;
@@ -101,12 +102,12 @@ export function DatesForm({ job, now }: { job: JobV3; now: string }) {
 
   return (
     <>
-      <Main narrow>
-        <PageHead title="공사 날짜 올리기" crumbs={[{ label: "작업함", href: "/vendor?tab=jobs" }, { label: visitTitle(v) }, { label: "공사 날짜" }]} />
+      <Wrap>
+        {embedded ? null : <PageHead title="공사 날짜 올리기" crumbs={[{ label: "작업함", href: "/vendor?tab=jobs" }, { label: visitTitle(v) }, { label: "공사 날짜" }]} />}
         <Lead title={`${visitTitle(v)} · 확정 ${won(job.quote.total)}`} sub={[need ? `공사 ${need}일` : null, v.work_wish_on ? `고객 희망 시작 ${dateLong(v.work_wish_on)}` : null].filter(Boolean).join(" · ")} />
         {job.request ? (
           <Notice tone="info">고객이 다른 날짜를 요청했어요{job.request.reason ? ` · ${job.request.reason}` : ""} · 희망 {daysText(job.request.wish_dates)} · {dueText(job.request.due_at, { now })} 새 날짜를 보내요.</Notice>
-        ) : job.dates_due_at ? <Small red>{dueText(job.dates_due_at, { now })} 올려요</Small> : null}
+        ) : job.dates_due_at ? <Due at={job.dates_due_at} now={now} verb="올려요" /> : null}
         <AssistBox hint="공사할 날과 인원을 말로 적으면 달력에 표시해요." examples={[example(job.request?.wish_dates[0] ?? v.work_wish_on ?? today, need ?? 3, !job.weekend_work)]} onText={assist} />
         <Group>
           <Calendar
@@ -130,7 +131,7 @@ export function DatesForm({ job, now }: { job: JobV3; now: string }) {
           <SelectField label="인원" options={CREW} value={crew} error={crewHold} onChange={(e) => { setCrew(e.target.value); setCrewHold(null); setErr(null); }} />
           {err ? <p className={s.err} role="alert"><Icon name="error" size={16} />{err}</p> : null}
         </Group>
-      </Main>
+      </Wrap>
       <BottomBar note="고객이 수락하면 확정 공정표가 만들어져요">
         <Button size="lg" block onClick={go} busy={busy}>{busy ? "보내는 중" : "고객에게 보내기"}</Button>
       </BottomBar>

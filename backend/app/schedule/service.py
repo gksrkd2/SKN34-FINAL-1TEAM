@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 from fastapi.responses import Response
 from sqlalchemy import func, or_, select, update
@@ -18,8 +19,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.models import User
 from app.calc import deadline, work_view
 from app.calc.common import FORMULA_VERSION, VAT_RATE, Money, add_money, from_entered, sum_won
-from app.calc.progress import STEPS, TradeFacts, first_todo, progress, project_phase
-from app.calc.quote_diff import budget_gap
+from app.calc.progress import (
+    STEPS,
+    FlowEvent,
+    TradeFacts,
+    first_todo,
+    flow,
+    progress,
+    project_phase,
+)
+from app.calc.quote_diff import budget_gap, final_change
 from app.calc.schedule import (
     JOB_MAX_DAYS,
     WEEKEND,
@@ -47,8 +56,8 @@ from app.project import service as project_service
 from app.project.models import Project
 from app.project.schemas import ProjectOut
 from app.quote import service as quote_service
-from app.quote.models import VendorQuote
-from app.quote.schemas import BudgetOut
+from app.quote.models import VendorQuote, VendorQuoteFile
+from app.quote.schemas import BudgetOut, QuoteFileOut
 from app.realtime import service as realtime
 from app.refprice.holidays import HOLIDAYS, days_off
 from app.review.models import Review
@@ -66,6 +75,8 @@ from app.schedule.models import (
     DealProgressFile,
     ExtraCharge,
     ExtraChargeFile,
+    FinalQuote,
+    FinalQuoteFile,
     Plan,
     PlanDay,
     PlanStep,
@@ -89,7 +100,12 @@ from app.schedule.schemas import (
     ExtraOut,
     ExtraPhotoOut,
     ExtraPreviewOut,
+    FinalQuoteIn,
+    FinalQuoteOut,
+    FinalQuoteRowOut,
+    FinalQuotesOut,
     FitOut,
+    FlowLineOut,
     HolidayOut,
     InboxPageOut,
     InboxRowOut,
@@ -151,7 +167,7 @@ LEAD_DAYS = 14  # 공사 시기를 아직 모를 때: 오늘부터 2주 뒤 첫 
 REDO_LOCKED = (
     "업체를 확정한 뒤에는 날짜를 바꿔 볼 수 없어요. 공사 날짜 화면에서 다른 날짜를 요청해 주세요."
 )
-LABEL = {"mokgong": "목공", "dobae": "도배"}
+LABEL = {"mokgong": "목공", "dobae": "도배", "floor": "마루", "tile": "타일"}
 
 
 def _field(loc: str, message: str) -> AppError:
@@ -956,7 +972,7 @@ async def vendor_summary(s: AsyncSession, vendor: User) -> InboxSummaryOut:
 
 # ---- 공사 날짜: 업체가 내고 고객이 수락하거나 다른 날짜를 요청한다. 날짜 · 기간 · 기한은 calc가 만든다 ----
 
-ORDER = ("mokgong", "dobae")  # 앞 공정이 끝난 다음 날부터 뒤 공정을 한다
+ORDER = ("mokgong", "tile", "floor", "dobae")  # 앞 공정이 끝난 다음 날부터 뒤 공정을 한다
 AFTER_DATES_ACCEPTED = ("scheduled", "checking", "fixing", "done")
 DATE_JOBS = ("deal_dates_due", "deal_request_due")  # 공사 날짜 기한 일 (ref = 확정 · 요청 id)
 DONE_JOBS = ("deal_done_remind", "deal_auto_done")  # 공사 끝 기한 일 (ref = 확정 id, D24)
@@ -1027,6 +1043,15 @@ def _weekend(plan: Plan | None) -> tuple[int, ...]:
 def _holidays(today: date) -> list[HolidayOut]:
     end = today + timedelta(days=HOLIDAY_DAYS)
     return [HolidayOut(day=d, name=n) for d, n in sorted(HOLIDAYS.items()) if today <= d <= end]
+
+
+def _days_of(x: DateProposal, weekend: tuple[int, ...]) -> list[date]:
+    """낸 날짜의 일하는 날: 날 목록으로 냈으면 그대로, 기간으로 냈으면 계산 엔진이 펼친다"""
+    if x.days:
+        return sorted(x.days)
+    off = _off(x.start_date)
+    n = count_workdays(x.start_date, x.end_date, off, weekend)
+    return workdays(x.start_date, n, off, weekend)
 
 
 def _proposal_out(x: DateProposal, changed: bool, weekend: tuple[int, ...]) -> ProposalOut:
@@ -1243,12 +1268,26 @@ async def schedule_for(
         await _changed(s, ids),
     )
     accepted = [d for d in deals if d.status in AFTER_DATES_ACCEPTED and d.start_date]
+    # 한 번에 보기: 다른 공정은 낸 날짜(수락 전)가 있으면 그 날짜, 없으면 수락한 날짜로 겹침을 본다.
+    # 이미 수락한 공정의 '바꾸자는 날짜'는 아직 수락 전이라 수락한 날짜 그대로 본다(accept_dates와 같은 기준)
+    shown = {o.trade: o for o in accepted}
+    for o in deals:
+        if o.id in pend and o.trade not in shown:
+            x = pend[o.id]
+            shown[o.trade] = SimpleNamespace(
+                trade=o.trade,
+                vendor_name=o.vendor_name,
+                start_date=x.start_date,
+                end_date=x.end_date,
+            )
     extras = await _extras(s, deals)
     trades = []
     for d, out in zip(deals, outs, strict=True):
         x, r = pend.get(d.id), reqs.get(d.id)
         others = [o for o in accepted if o.trade != d.trade]
         fit = _fit(d.trade, x.start_date, x.end_date, others, weekend, today) if x else None
+        near = [o for t, o in shown.items() if t != d.trade]
+        fit_all = _fit(d.trade, x.start_date, x.end_date, near, weekend, today) if x else None
         base = _base(d, x)
         options = _start_options(d.trade, base, others, weekend, today) if base else []
         trades.append(
@@ -1259,6 +1298,8 @@ async def schedule_for(
                 request=_request_out(r, now) if r else None,
                 requests_left=REQUESTS_MAX - d.date_request_count,
                 fit=fit,
+                proposal_days=_days_of(x, weekend) if x else [],
+                fit_pending=fit_all,
                 start_options=options,
                 extras=extras[d.id],
             )
@@ -2621,7 +2662,30 @@ async def _done_tab(
     now: datetime,
 ) -> InboxPageOut:
     """끝남 탭: 지난 요청(못 받음 · 기한 지남 · 취소 · 안 옴 · 닫힘, 할 일에 남긴 답 기한 지남 빼고) +
-    끝난 공사(고객 확인 · 자동 끝), 끝난 때 최근 순으로 limit씩 (before 커서)."""
+    끝난 공사(고객 확인 · 자동 끝), 끝난 때 최근 순으로 limit씩 (before 커서).
+    이력 시각은 트랜잭션 시각이라 같은 때에 끝난 줄이 여럿일 수 있다. 쪽 끝의 같은 때 줄은 다음 쪽으로
+    넘기고, 한 쪽이 모두 같은 때면 그때 끝난 줄을 다 줘서 커서가 줄을 건너뛰지 않게 한다."""
+    items = (await _done_rows(s, vendor, today, now, before=before, limit=limit))[:limit]
+    if len(items) < limit:
+        return InboxPageOut(items=items, next_before=None)
+    edge = items[-1].closed_at
+    keep = [r for r in items if r.closed_at != edge]
+    if not keep:
+        keep = await _done_rows(s, vendor, today, now, before=before, limit=None, at=edge)
+    return InboxPageOut(items=keep, next_before=keep[-1].closed_at)
+
+
+async def _done_rows(
+    s: AsyncSession,
+    vendor: User,
+    today: date,
+    now: datetime,
+    *,
+    before: datetime | None,
+    limit: int | None,
+    at: datetime | None = None,
+) -> list[InboxRowOut]:
+    """끝남 줄을 끝난 때 최근 순으로. at이 있으면 그때 끝난 줄만(limit 없이)"""
     last = (
         select(VisitEvent.visit_id, func.max(VisitEvent.at).label("at"))
         .group_by(VisitEvent.visit_id)
@@ -2634,23 +2698,27 @@ async def _done_tab(
     )
     if before is not None:
         vq = vq.where(last.c.at < before)
-    vpairs = list(
-        (await s.execute(vq.order_by(last.c.at.desc(), Visit.id.desc()).limit(limit))).all()
-    )
-    at = (
+    if at is not None:
+        vq = vq.where(last.c.at == at)
+    vq = vq.order_by(last.c.at.desc(), Visit.id.desc())
+    vpairs = list((await s.execute(vq if limit is None else vq.limit(limit))).all())
+    done = (
         select(DealEvent.deal_id, func.max(DealEvent.at).label("at"))
         .where(DealEvent.to_status == "done")
         .group_by(DealEvent.deal_id)
         .subquery()
     )
     q = (
-        select(Deal, at.c.at)
-        .join(at, at.c.deal_id == Deal.id)
+        select(Deal, done.c.at)
+        .join(done, done.c.deal_id == Deal.id)
         .where(Deal.vendor_id == vendor.id, Deal.status == "done")
     )
     if before is not None:
-        q = q.where(at.c.at < before)
-    pairs = list((await s.execute(q.order_by(at.c.at.desc()).limit(limit))).all())
+        q = q.where(done.c.at < before)
+    if at is not None:
+        q = q.where(done.c.at == at)
+    q = q.order_by(done.c.at.desc(), Deal.id.desc())
+    pairs = list((await s.execute(q if limit is None else q.limit(limit))).all())
     fx = await inbox.facts(s, [v for v, _ in vpairs])
     deal_rows = await _deal_rows(s, [d for d, _ in pairs], today, now)
     items = [InboxRowOut(**inbox.row(fx[v.id], now, today)) for v, _ in vpairs] + [
@@ -2659,9 +2727,7 @@ async def _done_tab(
         if d.id in deal_rows
     ]
     items.sort(key=lambda r: r.closed_at, reverse=True)
-    items = items[:limit]
-    more = len(items) == limit
-    return InboxPageOut(items=items, next_before=items[-1].closed_at if more else None)
+    return items
 
 
 # ---- 내 공사 한눈에 · 목록 · 서류: visit · quote · project 공개 함수로 모은다. 단계 판정은 calc ----
@@ -2789,6 +2855,129 @@ def _todo_out(pid: uuid.UUID, code: str, trade: str, d: Deal | None, ctx: dict) 
     return TodoOut(code=code, trade=trade, text=text, action=action, link=link, days=days)
 
 
+def _check_text(e: FlowEvent) -> str:
+    """재재 날짜 체크 한 줄(12/1). 계산은 calc.progress.check_days, 여기는 말만"""
+    other = LABEL.get(e.against or "", "")
+    visit = e.kind != "dates_proposed"
+    if e.check == "overlap":
+        return (
+            f"그날 {other} 공사가 있어요. 실측은 할 수 있지만 소음 · 먼지를 업체에 미리 알려 주세요"
+            if visit
+            else f"{other} 공사 날짜와 겹쳐요. 수락하기 전에 업체와 날짜를 맞춰 보세요"
+        )
+    if e.check == "visit_overlap":
+        return (
+            f"그날 {other} 실측도 잡혀 있어요. 같은 반나절은 피해서 골라 주세요"
+            if e.kind == "visit_offered"
+            else f"같은 반나절에 {other} 실측도 잡혀 있어요. 두 업체가 겹치지 않게 업체 대화로 시간을 나눠 주세요"
+        )
+    if e.check == "order":
+        return f"공사 순서({other})와 어긋나요. 앞 공정이 끝난 뒤로 잡는지 업체에 물어보세요"
+    if e.check == "holiday":
+        return "이 기간에 공휴일이 있어요. 그날도 오는지 업체에 물어보세요"
+    return (
+        "다른 공정 일정과 겹치지 않아요. 오른쪽에서 날짜를 골라 주세요"
+        if e.kind == "visit_offered"
+        else "다른 공정 일정과 겹치지 않아요"
+        if visit
+        else "다른 공정과 겹치지 않고 순서도 맞아요. 오른쪽에서 수락하면 돼요"
+    )
+
+
+_WHO_DEAL = ("deal", "dates_proposed", "dates", "work_done")
+
+
+def _flow_who(e: FlowEvent, deals: dict[str, Deal]) -> str | None:
+    """업체가 만든 일이면 그 업체 이름(재재 대화에서 업체 대화로 넘어가는 단추)"""
+    if e.kind in ("visit_offered", "visit_booked", "visit_lost"):
+        return e.who
+    d = deals.get(e.trade or "")
+    return d.vendor_name if d and e.kind in _WHO_DEAL else None
+
+
+def _flow_text(e: FlowEvent, deals: dict[str, Deal]) -> str:
+    """calc 전체 흐름 → 판 문구. 공정 이름 · 업체 이름 · 날짜만 넣는다"""
+    label = LABEL.get(e.trade or "", "")
+    prev = LABEL.get(e.prev or "", "")
+    d = deals.get(e.trade or "")
+    if e.kind == "standard":
+        return "표준견적서를 받았어요"
+    if e.kind == "asked":
+        return f"{label} 업체 {e.count}곳에 실측을 요청했어요. 업체가 되는 날을 보내면 먼저 알려 드릴게요"
+    if e.kind == "visit_offered" and e.day:
+        span = _md(e.day) if e.next_day in (None, e.day) else f"{_md(e.day)} ~ {_md(e.next_day)}"
+        who = i_ga(e.who) if e.who else "업체가"
+        return f"{who} {label} 실측 날짜를 보냈어요 · {span}. {_check_text(e)}"
+    if e.kind == "visit_booked" and e.day:
+        when = {"am": " 오전으로", "pm": " 오후로"}.get(e.half or "", "로")
+        who = f" · {e.who}" if e.who else ""
+        return f"{label} 실측이 {_md(e.day)}{when} 잡혔어요{who}. {_check_text(e)}"
+    if e.kind == "visit_lost":
+        who = i_ga(e.who) if e.who else "업체가"
+        what = {
+            "no_show": f"{who} {label} 실측에 오지 않았어요",
+            "reply": f"{who} 기한까지 답하지 않아 {label} 실측 요청이 닫혔어요",
+        }.get(e.reason or "", f"{who} 이번 {label} 실측을 받지 못한대요")
+        return f"{what}. 다른 {label} 업체를 담아 다시 요청해 주세요"
+    if e.kind == "dates_proposed" and e.day and e.next_day and d and d.status == "scheduled":
+        # 12/2 8A: 수락한 날짜를 업체가 바꾸자고 함 → 전 날짜 → 새 날짜
+        old = (
+            f"{_md(d.start_date)} ~ {_md(d.end_date)}" if d.start_date and d.end_date else "전 날짜"
+        )
+        return (
+            f"{i_ga(d.vendor_name)} {label} 공사 날짜를 바꾸자고 해요 · {old} → "
+            f"{_md(e.day)} ~ {_md(e.next_day)}. {_check_text(e)}"
+        )
+    if e.kind == "dates_proposed" and e.day and e.next_day:
+        who = i_ga(d.vendor_name) if d else "업체가"
+        return (
+            f"{who} {label} 공사 날짜를 올렸어요 · {_md(e.day)} ~ {_md(e.next_day)}. "
+            f"{_check_text(e)}"
+        )
+    if e.kind == "quoted":
+        return f"{label} 견적서 {e.count}곳이 왔어요. 확인하면 실측 완료예요. 표준견적서와 견줘 보고 확정해 주세요"
+    if e.kind == "deal":
+        return (
+            f"{label} 업체 확정"
+            + (f" · {d.vendor_name}" if d else "")
+            + ". 이제 공사 날짜를 정해요"
+        )
+    if e.kind == "dates":
+        when = (
+            f" · {_md(d.start_date)} ~ {_md(d.end_date)}"
+            if d and d.start_date and d.end_date
+            else ""
+        )
+        return f"{label} 공사 날짜를 정했어요{when}"
+    if e.kind == "started":
+        return f"{label} 공사를 시작했어요"
+    if e.kind == "work_done":
+        who = i_ga(d.vendor_name) if d else "업체가"
+        return f"{who} {label} 공사를 끝냈다고 알렸어요 · 같이 확인하고 완료를 눌러 주세요"
+    if e.kind == "done":
+        return f"{label} 공사가 끝났어요"
+    if e.kind == "handoff_dates" and e.day and e.next_day:
+        return f"{prev} 공사는 {_md(e.day)}에 끝나고, {label} 공사는 {_md(e.next_day)}에 시작해요"
+    if e.kind == "handoff_dates" and e.day:
+        return f"{i_ga(prev)} {_md(e.day)}에 끝나요. {label} 공사 날짜는 그 뒤로 잡아요"
+    if e.kind == "before_dates" and e.day:
+        return (
+            f"{label} 공사가 {_md(e.day)}에 시작해요. {prev} 공사는 그 전에 끝나야 해서, "
+            f"{prev} 날짜는 {label} 시작 전날까지로 잡아요"
+        )
+    if e.kind == "handoff_done":
+        return f"{prev} 공사가 끝났어요. 이제 {label} 차례예요"
+    if e.kind == "all_done":
+        return "전체 공사가 끝났어요. 수고 많으셨어요"
+    if e.kind == "order":
+        return f"공사 순서는 {prev} → {label} 순이에요. {prev} 먼저 진행해 주세요"
+    if e.kind == "together":
+        return (
+            f"{prev} 견적서를 기다리는 동안 {label} 업체도 담아 두면 공사 날짜를 이어서 잡기 좋아요"
+        )
+    return ""
+
+
 def _todo_days(code: str, d: Deal | None, x, r) -> list[date]:
     """할 일 아래에 보일 날 (C43 '1월 4일(월) · 5일(화)'): 업체가 낸 날 · 수락한 공사 날 · 고른 날"""
     if code in ("dates_received", "dates_change"):
@@ -2864,8 +3053,21 @@ async def _progress_of(s: AsyncSession, p: ProjectOut, today: date, now: datetim
             end=d.end_date if d else None,
             work_done_on=d.work_done_on if d else None,
             extras_pending=waiting.get(d.id, 0) if d else 0,
+            offer_vendor=f.offer_vendor if f else None,
+            offer_from=f.offer_from if f else None,
+            offer_to=f.offer_to if f else None,
+            offer_on=_day(f.offer_at) if f and f.offer_at else None,
+            booked_vendor=f.booked_vendor if f else None,
+            booked_day=f.booked_day if f else None,
+            booked_half=f.booked_half if f else None,
+            booked_on=_day(f.booked_at) if f and f.booked_at else None,
+            proposed_start=x.start_date if x is not None else None,
+            proposed_end=x.end_date if x is not None else None,
+            lost_vendor=f.lost_vendor if f else None,
+            lost_kind=f.lost_kind if f else None,
+            lost_on=_day(f.lost_at) if f and f.lost_at else None,
         )
-        ctx = {"proposal": x, "request": r, "facts": f}
+        ctx = {"proposal": x, "request": r, "facts": f, "trade_facts": tf}
         out.append((progress(tf, today, now), d, ctx, f))
     return out, std, deals
 
@@ -2908,10 +3110,19 @@ async def overview_for(
     trades = [_trade_out(p.id, pr, d, ctx, today) for pr, d, ctx, _ in rows]
     top = first_todo([pr for pr, *_ in rows])
     quotes = await quote_service.briefs_by_id(s, [d.quote_id for d in deals.values()])
+    # 표준견적서는 공정마다 standard_basis 한 출처(전체 탭 · 공정 탭 · 비교 · 서류가 같은 값)
+    basis = {t: quote_service.standard_basis(x, p) for t, x in std.items()}
     by_trade = [
-        TradeMoneyOut(trade=t.trade, total=quotes[deals[t.trade].quote_id].total, source="deal")
+        TradeMoneyOut(
+            trade=t.trade,
+            total=quotes[deals[t.trade].quote_id].total,
+            source="deal",
+            standard=basis.get(t.trade),
+        )
         if t.trade in deals
-        else TradeMoneyOut(trade=t.trade, total=std[t.trade].total, source="standard")
+        else TradeMoneyOut(
+            trade=t.trade, total=basis[t.trade], source="standard", standard=basis[t.trade]
+        )
         for t in trades
         if t.trade in deals or t.trade in std
     ]
@@ -2948,6 +3159,7 @@ async def overview_for(
             total=total,
             by_trade=by_trade,
             all_confirmed=bool(by_trade) and all(m.source == "deal" for m in by_trade),
+            standard_total=sum_won(basis[t.trade] for t in trades if t.trade in basis),
             budget=budget,
         ),
         period=PeriodOut(
@@ -2966,6 +3178,22 @@ async def overview_for(
         checks=await project_service.checks(s, p.id),
         after_steps=_after_steps(rows, top),
         vendors=await _vendor_steps(s, p.id, now, live_only=False),
+        flow=[
+            FlowLineOut(
+                kind=e.kind,
+                trade=e.trade,
+                prev=e.prev,
+                on=e.on,
+                text=_flow_text(e, deals),
+                check=e.check,
+                who=_flow_who(e, deals),
+            )
+            for e in flow(
+                [(ctx["trade_facts"], pr) for pr, _, ctx, _ in rows],
+                today,
+                frozenset(HOLIDAYS),
+            )
+        ],
     )
 
 
@@ -3200,14 +3428,14 @@ async def docs_for(s: AsyncSession, user: User, project_id: uuid.UUID, today: da
             StandardDocOut(
                 trade=x.trade,
                 version=x.version,
-                total=x.total,
+                total=quote_service.standard_basis(x, p),  # 표준견적서 화면 · 개요와 같은 금액
                 computed_at=x.created_at,
                 latest=latest_std.get(x.trade) is not None and latest_std[x.trade].id == x.id,
                 link=f"{base}/standard?trade={x.trade}",
             )
             for x in stds
         ],
-        standard_total=sum_won(x.total for x in latest_std.values()),
+        standard_total=sum_won(quote_service.standard_basis(x, p) for x in latest_std.values()),
         plans=[
             PlanDocOut(
                 kind=x.kind,
@@ -3223,3 +3451,166 @@ async def docs_for(s: AsyncSession, user: User, project_id: uuid.UUID, today: da
         quotes=quotes,
         extras=list((await _extras(s, live)).values()),
     )
+
+
+# ---- 최종견적서(12/2 #286): 공사 끝 = 최종견적서. 금액은 계산 엔진, 보낸 버전은 바꾸지 않음 ----
+
+FINAL_OK = ("scheduled", "checking", "fixing", "done")
+
+
+async def _final_quote_out(s: AsyncSession, q: FinalQuote) -> FinalQuoteOut:
+    rows = (
+        await s.execute(
+            select(FinalQuoteFile.sort, File)
+            .join(File, File.id == FinalQuoteFile.file_id)
+            .where(FinalQuoteFile.final_quote_id == q.id)
+            .order_by(FinalQuoteFile.sort)
+        )
+    ).all()
+    files = [
+        QuoteFileOut(
+            file_id=f.id, filename=f.filename, content_type=f.content_type, size=f.size, sort=n
+        )
+        for n, f in rows
+    ]
+    return FinalQuoteOut(
+        id=q.id,
+        deal_id=q.deal_id,
+        version=q.version,
+        entered_amount=q.entered_amount,
+        vat_mode=q.vat_mode,
+        supply=q.supply,
+        vat=q.vat,
+        total=q.total,
+        done_on=q.done_on,
+        note=q.note,
+        sent_at=q.sent_at,
+        files=files,
+    )
+
+
+async def send_final_quote(
+    s: AsyncSession, vendor: User, deal_id: uuid.UUID, data: FinalQuoteIn, today: date
+) -> FinalQuoteOut:
+    """업체가 최종견적서를 올린다(내 확정 건 · 공사 날짜가 정해진 뒤). 버전은 하나씩 쌓이고, 같은 번호가
+    동시에 들어오면 한쪽만 들어간다(UNIQUE → 409). 같은 트랜잭션에 확정 이력 행(code final_quote)."""
+    d = await _vendor_deal(s, vendor, deal_id)
+    if d.status not in FINAL_OK:
+        raise AppError(409, "not_scheduled", "공사 날짜가 정해진 뒤에 최종견적서를 올려요.")
+    if data.done_on > today:
+        raise AppError(422, "done_on", "끝난 날은 오늘까지만 고를 수 있어요.")
+    if d.start_date and data.done_on < d.start_date:
+        raise AppError(422, "done_on", "끝난 날은 공사 시작일 뒤로 골라 주세요.")
+    files = await files_service.owned(s, vendor.id, data.file_ids, lock=True)
+    if any(i not in files or files[i].kind != "quote_doc" for i in data.file_ids):
+        raise AppError(422, "file", "올린 최종견적서 파일을 다시 확인해 주세요.")
+    # 같은 확정 건의 앞 버전 파일만 다시 붙일 수 있다(다른 집 견적 파일이 새지 않게)
+    other_final = (
+        select(FinalQuoteFile.file_id)
+        .join(FinalQuote, FinalQuote.id == FinalQuoteFile.final_quote_id)
+        .where(FinalQuoteFile.file_id.in_(data.file_ids), FinalQuote.deal_id != d.id)
+    )
+    in_quote = select(VendorQuoteFile.file_id).where(VendorQuoteFile.file_id.in_(data.file_ids))
+    if (await s.execute(other_final.union_all(in_quote))).first():
+        raise AppError(409, "file_used", "다른 견적서에 붙인 파일이에요.")
+    # 실측 견적 · 추가 금액과 같은 과세 규칙: 간이 업체는 부가세 0(L02), 면세 업체는 면세만
+    tax = await vendor_service.tax_kind_of(s, vendor.id)
+    if tax == "exempt" and data.vat_mode != "exempt":
+        raise _field("vat_mode", EXEMPT_ONLY)
+    m = _extra_money(data.entered_amount, data.vat_mode, tax)
+    last = await s.scalar(select(func.max(FinalQuote.version)).where(FinalQuote.deal_id == d.id))
+    q = FinalQuote(
+        deal_id=d.id,
+        version=(last or 0) + 1,
+        entered_amount=data.entered_amount,
+        vat_mode=data.vat_mode,
+        supply=m.supply,
+        vat=m.vat,
+        total=m.total,
+        done_on=data.done_on,
+        note=data.note,
+        by_id=vendor.id,
+    )
+    s.add(q)
+    try:
+        await s.flush()
+        for n, i in enumerate(data.file_ids):
+            s.add(FinalQuoteFile(final_quote_id=q.id, file_id=i, sort=n))
+        s.add(
+            DealEvent(
+                deal_id=d.id,
+                from_status=d.status,
+                to_status=d.status,
+                by_id=vendor.id,
+                code="final_quote",
+            )
+        )
+        await s.commit()
+    except IntegrityError as exc:
+        await s.rollback()
+        raise app_error("stale") from exc
+    await s.refresh(q)
+    return await _final_quote_out(s, q)
+
+
+async def vendor_final_quotes(
+    s: AsyncSession, vendor: User, deal_id: uuid.UUID
+) -> list[FinalQuoteOut]:
+    """업체 본인: 그 확정 건에 올린 최종견적서 버전들(최근 먼저). 남의 것은 404"""
+    d = await _vendor_deal(s, vendor, deal_id)
+    q = select(FinalQuote).where(FinalQuote.deal_id == d.id).order_by(FinalQuote.version.desc())
+    return [await _final_quote_out(s, x) for x in (await s.scalars(q)).all()]
+
+
+async def final_quotes_for(s: AsyncSession, user: User, project_id: uuid.UUID) -> FinalQuotesOut:
+    """고객: 공정별 확정 금액 · 최신 최종견적서 · 변경 금액 · 합계(모두 계산 엔진 값). 남의 집 404"""
+    p = await project_service.get_for(s, user, project_id)
+    deals = (
+        await s.scalars(select(Deal).where(Deal.project_id == p.id, Deal.status != "reselected"))
+    ).all()
+    rank = {t: i for i, t in enumerate(ORDER)}
+    rows: list[FinalQuoteRowOut] = []
+    for d in sorted(deals, key=lambda x: rank.get(x.trade, 99)):
+        base = await s.get(VendorQuote, d.quote_id)
+        latest = await s.scalar(
+            select(FinalQuote)
+            .where(FinalQuote.deal_id == d.id)
+            .order_by(FinalQuote.version.desc())
+            .limit(1)
+        )
+        confirmed = base.total if base else None
+        change = final_change(latest.total, confirmed) if latest and confirmed is not None else None
+        rows.append(
+            FinalQuoteRowOut(
+                deal_id=d.id,
+                trade=d.trade,
+                vendor_name=d.vendor_name,
+                confirmed_total=confirmed,
+                final=await _final_quote_out(s, latest) if latest else None,
+                change=change,
+            )
+        )
+    done = bool(rows) and all(r.final for r in rows)
+    return FinalQuotesOut(
+        rows=rows,
+        confirmed_total=sum_won(r.confirmed_total or 0 for r in rows),
+        final_total=sum_won(r.final.total for r in rows if r.final) if done else None,
+    )
+
+
+async def final_quote_file(
+    s: AsyncSession, user: User, project_id: uuid.UUID, final_id: uuid.UUID, file_id: uuid.UUID
+) -> Response:
+    """고객: 그 집 최종견적서에 붙은 파일만. 다른 집 · 다른 버전 파일은 404"""
+    p = await project_service.get_for(s, user, project_id)
+    q = (
+        select(File)
+        .join(FinalQuoteFile, FinalQuoteFile.file_id == File.id)
+        .join(FinalQuote, FinalQuote.id == FinalQuoteFile.final_quote_id)
+        .join(Deal, Deal.id == FinalQuote.deal_id)
+        .where(FinalQuote.id == final_id, File.id == file_id, Deal.project_id == p.id)
+    )
+    row = (await s.execute(q)).scalar_one_or_none()
+    if row is None:
+        raise AppError(404, "not_found", "파일을 찾을 수 없어요.")
+    return await files_service.respond(row)

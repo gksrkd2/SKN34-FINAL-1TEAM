@@ -20,6 +20,8 @@ export function ChoiceChips(props: (Single | Multi) & {
   hideLegend?: boolean;
   /** 칸 아래 오류 한 줄 */
   error?: string | null;
+  /** 여럿 고르기에서 체크 표시를 빼요(파랑 바탕 · 테두리로만 알려요) */
+  plain?: boolean;
 }) {
   const auto = useId();
   const name = props.name ?? auto;
@@ -46,7 +48,7 @@ export function ChoiceChips(props: (Single | Multi) & {
                 onChange={() => pick(o.value)}
                 className={s.input}
               />
-              {on && props.multiple ? <Icon name="check" size={14} strokeWidth={2.6} /> : null}
+              {on && props.multiple && !props.plain ? <Icon name="check" size={14} strokeWidth={2.6} /> : null}
               <span>{o.label}</span>
               {o.soon ? <Badge tone="mute" className={s.soon}>준비 중</Badge> : null}
             </label>

@@ -72,16 +72,69 @@ VENDOR_BASE_2026_11: dict[str, VendorBase] = {
 }  # fmt: skip
 
 
+# 목공 v3 줄(#290)의 기준값: 표준견적서와 같은 시장 단가 견적 235건 품목 값(market_book).
+# (화면 코드, 계산 엔진 MOK_V3_ROWS 키, 235건 품목 키)
+MOK_ITEMS = (
+    ("1302", "molding", "1302"),
+    ("1304", "skirting", "1304"),
+    ("1306", "labor", "1306"),
+    ("1307", "meal", "1307"),
+    ("1305", "material", "1305"),
+    ("1308", "truck", "1308"),
+    ("312", "door", "312-basic"),
+    ("313", "door_frame", "313"),
+    ("316", "door_casing", "316"),
+    ("314", "door_handle", "314"),
+    ("315", "door_hinge", "315"),
+    ("319", "door_labor", "319"),
+    ("317", "door_material", "317"),
+    ("320", "door_truck", "320"),
+    ("1317", "gypsum", "1317"),
+    ("1327", "lumber", "1327"),
+    ("1322", "mdf", "1322"),
+    ("1324", "plywood", "1324"),
+    ("1328", "two_by_four", "1328"),
+)
+
+
+def _mok_base() -> dict[str, VendorBase]:
+    from app.refprice import market_book
+
+    out = {}
+    for code, key, item in MOK_ITEMS:
+        it = market_book.ITEMS[item]
+        price = int(it["price"])
+        out[code] = VendorBase(
+            code,
+            key,
+            it["name"],
+            it["unit"],
+            it["unit"],
+            price,
+            "median",
+            int(it["p25"] if it["p25"] is not None else price),
+            int(it["p75"] if it["p75"] is not None else price),
+            int(it["n"]),
+            f"시장 단가 견적 {market_book.VERSION} 품목 {item}",
+            market_book.VERSION,
+        )
+    return out
+
+
+MOK_BASE_2026_12 = _mok_base()
+_ALL = {**VENDOR_BASE_2026_11, **MOK_BASE_2026_12}
+
+
 def vendor_base(code: str) -> VendorBase:
-    """1201~1208 줄의 기준값. 없는 코드면 KeyError."""
-    return VENDOR_BASE_2026_11[code]
+    """업체 v3 단가 줄(도배 1201~1208 · 목공 시장 단가 품목)의 기준값. 없는 코드면 KeyError."""
+    return _ALL[code]
 
 
 def price_warning(code: str, value: int) -> PriceWarning | None:
     """업체가 넣은 단가(원/단위)가 기준의 10배를 넘거나 10분의 1보다 작으면 경고. 0 이하는 이 함수가 아니라 입력 검사에서 막아요."""
     if value <= 0:
         raise ValueError("단가는 0보다 커야 해요")
-    b = VENDOR_BASE_2026_11[code]
+    b = _ALL[code]
     ratio = value / b.base
     if value > b.warn_above:  # 9판 D02 글 그대로(copy-fixes CF-79)
         return PriceWarning(

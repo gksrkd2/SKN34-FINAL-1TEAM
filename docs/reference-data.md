@@ -82,7 +82,7 @@
 
 ### 시장 실견적 (`data/market_quotes/`)
 
-업체 실견적 줄을 공정별 CSV로 둔다. 시장 단가 견적(`refprice/market_book.py`)의 근거이며 `data_ingest`로 적재하지 않는다.
+업체 실견적 줄을 공정별 CSV로 둔다. 시장 단가 견적(`refprice/market_book.py` · 바닥은 `refprice/floor_book.py`)의 근거이며 `data_ingest`로 적재하지 않는다.
 
 | CSV | 내용 |
 | --- | --- |

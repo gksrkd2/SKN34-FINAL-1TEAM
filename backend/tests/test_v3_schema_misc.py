@@ -99,6 +99,7 @@ def test_price_rows_ver_and_line_mode(api):
     priced(api, "maru@mitjip.test", "마루와벽")
     assert {r["rows_ver"] for r in query("select rows_ver from vendor_price_sets")} == {"dobae_v2"}
     raises(Check, "update vendor_price_sets set rows_ver = 'mokgong_v1'")  # 도배 묶음
+    raises(Check, "update vendor_price_sets set rows_ver = 'mokgong_v3'")
     raises(Check, "update vendor_price_sets set rows_ver = 'dobae_v9'")
     query("update vendor_price_sets set rows_ver = 'dobae_v3'")
     assert {r["mode"] for r in query("select mode from vendor_price_lines")} <= {

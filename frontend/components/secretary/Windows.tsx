@@ -82,9 +82,9 @@ export type WinData = {
   projectName: string;
   /** 서류 창 머리 줄 면적 · 공정(옛 서류 화면과 같아요) */
   sizeText: string;
-  trades: ("dobae" | "mokgong")[];
+  trades: ("dobae" | "mokgong" | "floor" | "tile")[];
   /** 지금 보는 공정 탭(공사 일정 · 리뷰 창이 이 공정 확정을 보여요, #206) */
-  trade?: "dobae" | "mokgong";
+  trade?: "dobae" | "mokgong" | "floor" | "tile";
   /** 리뷰 창 '하자가 보이면' 줄: 확정 견적서의 하자 보수 기간(개월) */
   warrantyMonths: number | null;
 };

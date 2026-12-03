@@ -831,7 +831,7 @@ class V2MqLineOut(BaseModel):
 
 
 class V2MqTradeOut(BaseModel):
-    key: Literal["dobae", "mokgong"]
+    key: Literal["dobae", "mokgong", "floor"]
     name: str
     material: int
     labor: int
@@ -883,9 +883,9 @@ class V2MqOut(BaseModel):
 
 
 class V2MqPartOut(BaseModel):
-    """공정 하나만 따로 계산한 시장 단가 표준견적서 (공정 탭)"""
+    """공정 하나만 따로 계산한 시장 단가 표준견적서 (공정 탭). 마루는 시장 실견적 표준견적서 줄"""
 
-    trade: Literal["dobae", "mokgong"]
+    trade: Literal["dobae", "mokgong", "floor"]
     quote: V2MqOut
 
 

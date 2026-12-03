@@ -32,7 +32,7 @@ class StandardQuote(Base):
     __tablename__ = "standard_quotes"
     __table_args__ = (
         UniqueConstraint("project_id", "trade", "version", name="uq_standard_quotes_version"),
-        CheckConstraint("trade in ('dobae', 'mokgong')", name="trade"),
+        CheckConstraint("trade in ('dobae', 'mokgong', 'floor', 'tile')", name="trade"),
         CheckConstraint("version >= 1", name="version"),
         CheckConstraint("supply >= 0 and vat >= 0 and total = supply + vat", name="money"),
         CheckConstraint("scope in ('full', 'partial')", name="scope"),
@@ -149,6 +149,7 @@ class VendorQuote(Base):
         CheckConstraint(f"sent_at is null or ({_SENT_FIELDS})", name="sent_fields"),
         CheckConstraint("paper_spec is null or length(btrim(paper_spec)) > 0", name="paper_spec"),
         CheckConstraint("warranty_months between 0 and 120", name="warranty_months"),
+        CheckConstraint("customer_ack_at is null or sent_at is not null", name="ack_after_sent"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid7)
@@ -174,6 +175,10 @@ class VendorQuote(Base):
     incl_waste: Mapped[bool | None] = mapped_column(Boolean)
     paper_spec: Mapped[str | None] = mapped_column(String(60))  # LX 베스띠 · 폭 106cm
     warranty_months: Mapped[int | None] = mapped_column(SmallInteger)
+    # 12/2 (0042, #286) 포함 체크 나머지 2칸 · 고객이 견적서를 확인한 때(= 실측 완료)
+    incl_moving: Mapped[bool | None] = mapped_column(Boolean)
+    incl_baseboard: Mapped[bool | None] = mapped_column(Boolean)
+    customer_ack_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class VendorQuoteFile(Base):

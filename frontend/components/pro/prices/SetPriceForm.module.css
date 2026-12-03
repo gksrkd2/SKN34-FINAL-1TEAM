@@ -1,0 +1,11 @@
+/* 마루 · 타일 단가(기존 단가 묶음 길). 줄 하나에 칸 하나 */
+.box { margin-top: 16px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); padding: 4px var(--mj-pad-group); min-width: 0; }
+.rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.row { padding: 14px 0; min-width: 0; }
+.row + .row { border-top: 1px solid var(--mj-line-soft); }
+.state { margin: 12px 0 0; font-size: var(--mj-type-label); color: var(--mj-text-sub); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.actions > * { flex: 1 1 160px; }
+.h2 { margin: 12px 0 0; font-size: var(--mj-type-label); font-weight: 700; color: var(--mj-text); }
+.files { margin: 12px 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.box > :last-child { margin-bottom: 14px; }

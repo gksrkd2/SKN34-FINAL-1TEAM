@@ -97,6 +97,75 @@ def test_quote_and_schedule_need_a_project():
     assert gate(q, has_project=True).route == "quote_explanation"
 
 
+def test_high_confidence_schedule_routes_wood_electric_method_order_to_multi(monkeypatch):
+    question = "목공 공사 전에 콘센트 배선을 옮기는 방법과 작업 순서를 알려주세요."
+    monkeypatch.setattr("app.agent.v3.gate.clf.probs", lambda _text: {"schedule": 0.99})
+
+    result = gate(question, view="thread", has_project=False)
+
+    assert result.route == "multi"
+    assert result.source == "model"
+    assert result.trades == ["mokgong", "electric"]
+
+
+def test_high_confidence_schedule_routes_single_wood_method_order_to_trade(monkeypatch):
+    question = "몰딩 교체 작업 순서를 알려주세요."
+    monkeypatch.setattr("app.agent.v3.gate.clf.probs", lambda _text: {"schedule": 0.99})
+
+    result = gate(question, view="thread", has_project=False)
+
+    assert result.route == "trade"
+    assert result.trades == ["mokgong"]
+
+
+@pytest.mark.parametrize(
+    ("has_project", "expected"),
+    [(True, "schedule"), (False, "guide")],
+)
+def test_high_confidence_schedule_keeps_real_project_date_request(
+    monkeypatch, has_project, expected
+):
+    question = "목공 공사 날짜를 잡고 콘센트 배선 작업 순서를 알려주세요."
+    monkeypatch.setattr("app.agent.v3.gate.clf.probs", lambda _text: {"schedule": 0.99})
+
+    result = gate(question, view="thread", has_project=has_project)
+
+    assert result.route == expected
+    assert result.trades == ["mokgong", "electric"]
+
+
+def test_high_confidence_schedule_does_not_change_non_wood_multi_trade(monkeypatch):
+    question = "창호 공사 전에 도배 작업 순서를 알려주세요."
+    monkeypatch.setattr("app.agent.v3.gate.clf.probs", lambda _text: {"schedule": 0.99})
+
+    result = gate(question, view="thread", has_project=False)
+
+    assert result.route == "guide"
+    assert set(result.trades) == {"window", "dobae"}
+
+
+def test_high_confidence_schedule_preserves_non_electric_wood_multi_trade_fallback(monkeypatch):
+    question = "목공하고 도배 작업 순서를 알려주세요."
+    monkeypatch.setattr("app.agent.v3.gate.clf.probs", lambda _text: {"schedule": 0.99})
+
+    result = gate(question, view="thread", has_project=False)
+
+    assert result.route == "guide"
+    assert result.trades == ["mokgong", "dobae"]
+
+
+def test_high_confidence_schedule_does_not_reroute_wood_without_method_or_order_request(
+    monkeypatch,
+):
+    question = "목공 공사에 어떤 자재가 쓰이는지 알려주세요."
+    monkeypatch.setattr("app.agent.v3.gate.clf.probs", lambda _text: {"schedule": 0.99})
+
+    result = gate(question, view="thread", has_project=False)
+
+    assert result.route == "guide"
+    assert result.trades == ["mokgong"]
+
+
 def test_low_confidence_asks_back_with_two_or_three_buttons():
     g = gate("음")
     assert g.route == "ask_back"

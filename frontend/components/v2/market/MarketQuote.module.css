@@ -63,3 +63,7 @@
   .optPrice { grid-column: 2; align-items: flex-start; }
   .optSub { padding-left: 16px; }
 }
+/* 가입 전(12/2 2B): 앞 줄만 열고 나머지는 흐리게 */
+.peekRest { position: relative; }
+.peekBlur { filter: blur(5px); user-select: none; pointer-events: none; }
+.peekNote { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0 16px; text-align: center; font-weight: var(--mj-weight-semibold); color: var(--mj-text); background: color-mix(in srgb, var(--mj-surface) 40%, transparent); }

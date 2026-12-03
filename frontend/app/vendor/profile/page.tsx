@@ -1,12 +1,13 @@
 import { redirect } from "next/navigation";
 import { FirstDay } from "@/components/pro/home/FirstDay";
+import hs from "@/components/pro/home/home.module.css";
 import { BasicForm } from "@/components/pro/profile/BasicForm";
 import { CasesForm } from "@/components/pro/profile/CasesForm";
 import { LinksForm } from "@/components/pro/profile/LinksForm";
 import { ProfileTabs, type ProfileTab } from "@/components/pro/profile/ProfileTabs";
 import { ProHeader, ProTabBar } from "@/components/pro/Shell";
 import { Main } from "@/components/site/Frame";
-import { approvedVendorGate, getMyProfile, getReviewLinks, getSetupDone, getVendorReviews, listRegions } from "@/lib/api/vendor";
+import { approvedVendorGate, getMyPriceSet, getMyProfile, getReviewLinks, getSetupDone, getVendorReviews, listRegions } from "@/lib/api/vendor";
 
 export const metadata = { title: "업체 정보" };
 
@@ -20,11 +21,19 @@ export default async function VendorProfilePage({ searchParams }: { searchParams
   const want = one((await searchParams).tab);
   const tab = TABS.find((t) => t === want);
   if (!tab) {
-    const [done, reviews] = await Promise.all([getSetupDone(), getVendorReviews("waiting").catch(() => null)]);
+    const [done, reviews, prof] = await Promise.all([getSetupDone(), getVendorReviews("waiting").catch(() => null), getMyProfile().catch(() => null)]);
+    // 마루 · 타일을 맡은 업체만 그 단가 줄을 보여요(확인한 묶음이 있으면 마침)
+    const doneOf = async (t: "floor" | "tile") => (prof?.trades.includes(t) ? !!(await getMyPriceSet(t).catch(() => null))?.confirmed : undefined);
+    const [floorDone, tileDone] = await Promise.all([doneOf("floor"), doneOf("tile")]);
     return (
       <>
         <ProHeader me={me} />
-        <Main narrow><FirstDay done={done} waiting={reviews?.waiting} /></Main>
+        <Main>
+          <div className={hs.hub}>
+            <h1 className={hs.hubT}>업체 정보</h1>
+            <FirstDay done={done} waiting={reviews?.waiting} floorDone={floorDone} tileDone={tileDone} />
+          </div>
+        </Main>
         <ProTabBar />
       </>
     );

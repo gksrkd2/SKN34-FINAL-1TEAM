@@ -2,3 +2,17 @@
 .jt { font-size: var(--mj-type-title-s); font-weight: var(--mj-weight-bold); }
 .js { font-size: var(--mj-type-label); color: var(--mj-text-sub); }
 .err { display: flex; align-items: center; gap: 6px; font-size: var(--mj-type-label); font-weight: var(--mj-weight-semibold); color: var(--mj-danger); }
+
+/* 요청 한 건 페이지(7단계 공사) 안에 끼운 추가 금액 · 공사 끝: 웹은 두 칸 */
+.embed { display: flex; flex-direction: column; gap: 10px; }
+.embedCard { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--mj-radius-group); background: var(--mj-surface); box-shadow: var(--mj-group-edge); min-width: 0; }
+.embedActs { display: flex; gap: 8px; margin-top: auto; }
+.embedActs > :first-child { flex: none; }
+@media (min-width: 1024px) {
+  .embed { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+}
+/* 최종견적서 올리기(12/2 #286) */
+.fileBtn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border: 1px dashed var(--mj-line-control); border-radius: 10px; color: var(--mj-text-sub); font-size: var(--mj-type-label); cursor: pointer; }
+.fileRow { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0; font-size: var(--mj-type-label); }
+.fileRow button { min-height: 40px; padding: 0 10px; border: 1px solid var(--mj-line); border-radius: 8px; background: var(--mj-surface); color: var(--mj-text-sub); font: inherit; }
+.note { margin: 0; font-size: var(--mj-type-caption); color: var(--mj-text-mute); }

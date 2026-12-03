@@ -9,7 +9,6 @@ import { GuideNav } from "./GuideNav";
 import { NavScroll } from "./NavScroll";
 import { Rich } from "./Rich";
 import { TermLink } from "./TermPanel";
-import { AskButton } from "./Triggers";
 import s from "./guide.module.css";
 
 function BlockView({ b }: { b: Block }) {
@@ -40,7 +39,7 @@ function BlockView({ b }: { b: Block }) {
   );
 }
 
-export function ArticleView({ a, canAsk }: { a: Article; canAsk: boolean }) {
+export function ArticleView({ a }: { a: Article }) {
   const group = NAV_GROUPS.find((g) => g.slugs.includes(a.slug))?.title;
   const terms = a.terms.map((n) => termByName(n)).filter((t) => t !== undefined);
   const toc = [
@@ -71,7 +70,6 @@ export function ArticleView({ a, canAsk }: { a: Article; canAsk: boolean }) {
             <ol className={s.tocPlain}>
               {toc.map((x) => <li key={x.id}><a href={`#${x.id}`}>{x.title}</a></li>)}
             </ol>
-            {canAsk ? <AskButton block /> : null}
           </div>
         </details>
 
@@ -136,7 +134,7 @@ export function ArticleView({ a, canAsk }: { a: Article; canAsk: boolean }) {
 
       </article>
 
-      <div className={s.tocCol}><ArticleToc items={toc} canAsk={canAsk} /></div>
+      <div className={s.tocCol}><ArticleToc items={toc} /></div>
 
       <details className={`${s.phoneToc} ${s.phoneNav}`}>
         <summary>백과 글 더 보기</summary>

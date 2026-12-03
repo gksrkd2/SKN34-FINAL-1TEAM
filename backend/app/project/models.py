@@ -93,6 +93,7 @@ class Project(Base):
         CheckConstraint("parking is null or parking in ('yes', 'no')", name="parking"),
         CheckConstraint("elevator is null or elevator in ('yes', 'no')", name="elevator"),
         CheckConstraint("entry_note is null or length(btrim(entry_note)) > 0", name="entry_note"),
+        CheckConstraint("title is null or length(btrim(title)) > 0", name="title"),
         # 손님 답 옮기기 멱등 키: 같은 키로 두 번 오면 만든 공사를 돌려준다 (NULL끼리는 겹치지 않는다)
         UniqueConstraint("owner_id", "client_key", name="uq_projects_client_key"),
     )
@@ -128,6 +129,8 @@ class Project(Base):
     # v3 (0024): 읍면동 · 예산(원) · 만든 길 · 손님 답 옮기기 멱등 키
     emd: Mapped[str | None] = mapped_column(String(20))  # 상계동. 업체에는 구 · 동까지만 간다
     budget_won: Mapped[int | None] = mapped_column(BigInteger)  # 비면 '아직 몰라요'
+    # 공사 이름(12/2 시안 '내 집 공사'). 비면 화면이 동 · 공정으로 이름을 지어요
+    title: Mapped[str | None] = mapped_column(String(20))
     source: Mapped[str] = mapped_column(String(8), default="v2", server_default="v2")
     client_key: Mapped[uuid.UUID | None] = mapped_column()
     # 현장 정보(0036): 업체가 방문을 준비할 때 본다. 주소가 아니다. 비면 '아직 안 적음'
@@ -168,10 +171,15 @@ class ProjectTrade(Base):
 
     __tablename__ = "project_trades"
     __table_args__ = (
-        CheckConstraint("trade in ('dobae', 'mokgong')", name="trade"),
-        CheckConstraint("trade = 'mokgong' or cardinality(items) = 0", name="items"),
+        CheckConstraint("trade in ('dobae', 'mokgong', 'floor', 'tile')", name="trade"),
         CheckConstraint(
-            "items <@ array['molding', 'base', 'door', 'flatten']::varchar[]", name="item_keys"
+            "trade in ('mokgong', 'floor', 'tile') or cardinality(items) = 0", name="items"
+        ),
+        CheckConstraint("trade <> 'floor' or cardinality(items) = 1", name="floor_one"),
+        CheckConstraint("trade <> 'tile' or cardinality(items) between 1 and 3", name="tile_items"),
+        CheckConstraint(
+            "items <@ array['molding', 'base', 'door', 'flatten', 'maru', 'deco', 'entry', 'kitchen_wall', 'balcony']::varchar[]",
+            name="item_keys",
         ),
         CheckConstraint("grade is null or grade in ('economy', 'basic')", name="grade"),
         CheckConstraint("trade = 'dobae' or grade is null", name="grade_trade"),

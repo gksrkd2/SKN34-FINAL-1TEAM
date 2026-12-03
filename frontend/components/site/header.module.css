@@ -16,7 +16,7 @@
 .nav { display: flex; flex-wrap: nowrap; align-items: center; gap: 0 26px; flex: 1 1 auto; min-width: 0; }
 .nav a { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; min-height: var(--mj-header-h); min-width: var(--mj-hit); color: var(--mj-text-mute); font-size: var(--mj-type-body); font-weight: 500; text-decoration: none; user-select: none; }
 .nav a:hover { color: var(--mj-text); }
-.nav a[aria-current="page"] { color: var(--mj-text); font-weight: var(--mj-weight-bold); }
+.nav a[aria-current="page"] { color: var(--mj-primary); font-weight: var(--mj-weight-bold); box-shadow: inset 0 -2px 0 var(--mj-primary); }
 .nav a.locked { color: var(--mj-text-disabled); cursor: not-allowed; }
 .nav a.locked:hover { color: var(--mj-text-disabled); }
 /* 승인 전 업체 안내: 머리가 두 줄이 되지 않게 한 줄로(좁으면 말줄임, 다 읽는 글은 title · 잠긴 메뉴의 aria-describedby) */
@@ -92,3 +92,6 @@
 @media (max-width: 767px) {
   .onlyWeb { display: none; }
 }
+/* 주 메뉴 배지(채팅 안 읽은 대화 수) */
+.navItem { display: inline-flex; align-items: center; gap: 4px; }
+.navCount { margin-left: 2px; }

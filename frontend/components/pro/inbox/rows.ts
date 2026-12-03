@@ -12,8 +12,7 @@ export const isHold = (r: InboxRowV3) => r.status === "picked";
 
 /** 줄이 가는 곳: 공사는 공사 한 건, 나머지는 실측 요청 */
 export function rowHref(r: InboxRowV3): string {
-  if (r.deal_id) return `/vendor/jobs/${encodeURIComponent(r.deal_id)}`;
-  if (r.status === "visited") return `/vendor/requests/${encodeURIComponent(r.id)}/quote`;
+  if (r.deal_id) return `/vendor/requests/${encodeURIComponent(r.id)}`;
   return `/vendor/requests/${encodeURIComponent(r.id)}`;
 }
 
@@ -34,6 +33,27 @@ export function rowSub(r: InboxRowV3): string {
     r.estimate_total != null ? `가견적 ${won(r.estimate_total)}` : null,
     r.budget_won != null ? `예산 ${won(r.budget_won)}` : null,
   ].filter(Boolean).join(" · ");
+}
+/** 폰 카드 첫 줄: 집 글(아파트 · 도배 전체 · 빈 집). 공사는 공사 날짜 · 확정 금액 */
+export function rowHome(r: InboxRowV3): string {
+  if (isJob(r)) return rowSub(r);
+  if (r.status === "expired") return rowSub(r);
+  return r.home ?? "";
+}
+/** 폰 카드 둘째 줄: 희망 · 공사 시작 희망 · 가견적 · 예산(긴 한 줄을 집 / 숫자로 나눠 읽기 쉽게) */
+export function rowFacts(r: InboxRowV3): string {
+  if (isJob(r) || r.status === "expired") return "";
+  return [
+    r.work_wish_on ? `공사 시작 ${dateShort(r.work_wish_on)}` : null,
+    r.estimate_total != null ? `가견적 ${won(r.estimate_total)}` : null,
+    r.budget_won != null ? `예산 ${won(r.budget_won)}` : null,
+  ].filter(Boolean).join(" · ");
+}
+/** 기한만 말로: '내일 21:40까지'. 지난 기한은 '11.15(일) 20:10 지남' */
+export function rowDueText(r: InboxRowV3, now: string): string | null {
+  const t = r.next?.due_at;
+  if (!t) return null;
+  return r.next?.overdue ? `${dateShort(t)} ${timeSeoul(t)} 지남` : dueText(t, { now, relative: true });
 }
 /** 웹 표 '집' 칸 아래 줄(D04): 집 · 희망 */
 export function rowSubShort(r: InboxRowV3): string {
@@ -58,7 +78,8 @@ export function rowAction(r: InboxRowV3): { label: string; href: string; variant
   if (r.deal_id) return r.dates_state === "waiting" || r.dates_state === "requested" ? { label: "공사 날짜 올리기", href: rowHref(r), variant: "primary" } : { label: "공사 한 건 보기", href: rowHref(r), variant: "secondary" };
   switch (r.status) {
     case "requested": return { label: "기간 답하기", href: rowHref(r), variant: "primary" };
-    case "picked": return { label: "답하기", href: rowHref(r), variant: "weak" };
+    // '답하기'만으로는 무엇에 답하는지 몰라서, 고객이 고른 날에 답한다고 적어요
+    case "picked": return { label: "고른 날 답하기", href: rowHref(r), variant: "weak" };
     case "visited": return { label: "견적서 올리기", href: rowHref(r), variant: "primary" };
     case "booked": return { label: "요청 보기", href: rowHref(r), variant: "secondary" };
     default: return null;

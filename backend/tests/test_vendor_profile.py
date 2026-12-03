@@ -146,7 +146,7 @@ def test_input_is_checked(api):
     assert put(call_start="09:00+09:00") == 422
     assert put(visit_fee=-1) == 422
     assert put(visit_fee=0, visit_fee_refund=True) == 422
-    assert put(trades=[]) == 422 and put(trades=["floor"]) == 422
+    assert put(trades=[]) == 422 and put(trades=["bath"]) == 422
     assert put(areas=[]) == 422
     r = api.put(URL, json=body(areas=[{"sido": "seoul", "sgg": "없는구"}]))
     assert r.status_code == 422 and r.json()["error"]["code"] == "region"
