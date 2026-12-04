@@ -27,7 +27,7 @@ import { PreWorkCheck } from "@/components/project/PreWorkCheck";
 import { donePhotoHref } from "@/components/schedule/v3text";
 import { Button } from "@/components/ui/Button";
 import { gwaWa, iGa as iga } from "@/components/vendors/text";
-import { askAi, newClientKey, type AiButton, type AiTurnOut } from "@/lib/api/chat";
+import { askAi, newClientKey, type AiButton, type AiTurnOut, type LocalAiAnalysis } from "@/lib/api/chat";
 import type { ApiCompare, ApiFinalQuotes, ApiOverview, ApiSchedule } from "@/lib/api/schedule";
 import type { ProjectVendors, ProjectVisits, VisitDraft, VisitProject } from "@/lib/api/visit";
 import { call, errorText, type Schemas } from "@/lib/backend/client";
@@ -1110,7 +1110,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
                 {a.at ? <p className={s.timeLine}>{a.at}</p> : null}
                 <p className={s.me} ref={i === asks.length - 1 ? lastQ : undefined}>{a.q}</p>
                 <div className={s.bot}><div className={s.face}><Jaejae mouth={a.out ? "smile" : "flat"} /></div><div className={s.bubble}>
-                  {a.past != null ? <PastAnswer text={a.past} /> : a.out ? <><AiAnswer answer={a.out.answer} projectId={p.id} onPick={(q, b) => void ask(q, b ?? null)} />{a.to != null ? go(a.to) : null}</> : a.err ? <p className="mj-error">{a.err}</p> : <p className={s.typing}>줄자로 재는 중…</p>}</div></div>
+                  {a.past != null ? <PastAnswer text={a.past} /> : a.out ? <><AiAnswer answer={a.out.answer} projectId={p.id} onPick={(q, b) => void ask(q, b ?? null)} />{a.out.localAnalysis ? <AnswerAnalysis analysis={a.out.localAnalysis} /> : null}{a.to != null ? go(a.to) : null}</> : a.err ? <p className="mj-error">{a.err}</p> : <p className={s.typing}>줄자로 재는 중…</p>}</div></div>
               </div>
             ))}
             {!restored && !restoreFail ? <p className={s.done} role="status">이전 대화를 불러오는 중이에요</p> : null}
