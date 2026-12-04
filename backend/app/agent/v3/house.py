@@ -123,17 +123,15 @@ def _vendor(q: str, ln: StandardLineFact | None, floor: bool = False) -> tuple[s
     """업체에 그대로 보낼 정중한 부탁 2줄(고객이 먼저 줄 것 하나 · 마지막은 견적서에 적어 달라)."""
     if ln is not None:
         name = ln.name
-        if ln.qty is not None:
-            first = (
-                f"이 집 견적서에는 {josa(name, '이', '가')} {_qty(ln)}로 잡혀 있는 걸로 알고 있어요. "
-                "사진을 보내 드리면 필요한 작업 범위를 확인해 주실 수 있을까요?"
-            )
-        else:
-            first = (
-                f"{josa(name, '은', '는')} 실측 뒤에 정해진다고 들었어요. "
-                "실측 날 집을 보시고 대략적인 범위를 알려 주실 수 있을까요?"
-            )
-        return (first, f"정해진 작업 범위와 금액을 {name} 줄에 나눠 견적서에 적어 주세요.")
+        qty = f" 수량은 {_qty(ln)}로 표시되어 있어요." if ln.qty is not None else ""
+        first = (
+            f"이 집 표준견적서의 {name} 항목은 ‘{STATE_NOTE[ln.state]}’로 표시되어 있어요."
+            f"{qty} 업체 견적에도 같은 작업 범위가 적용되는지 확인해 주세요."
+        )
+        return (
+            first,
+            f"실제로 진행할 작업 범위와 추가 금액이 있으면 {name} 항목과 구분해 견적서에 적어 주세요.",
+        )
     work = (FLOOR_WORK if floor else WORK).search(q)
     bad = (FLOOR_PROBLEM if floor else PROBLEM).search(q)
     names = FLOOR_PROBLEM_NAME if floor else PROBLEM_NAME
@@ -164,6 +162,7 @@ def shape(
     trade: str | None = None,
     *,
     vendor_request: tuple[str, ...] | None = None,
+    price_requested: bool | None = None,
 ) -> AgentAnswer:
     """마지막 검사를 마친 답에 이 집 답 모양을 입힌다. 해당하지 않으면 답을 그대로 돌려준다."""
     trades = set(task.trades) | ({trade} if trade else set())
@@ -183,10 +182,23 @@ def shape(
         and not shows_quote_total
         and task.facts
         and task.facts.standard
-        and (task.route == "quote_explanation" or MONEY.search(task.text))
+        and (
+            task.route == "quote_explanation"
+            or (price_requested is not False and MONEY.search(task.text))
+        )
     ):
         # 공종 이름(도배 · 목공)만으로는 줄을 고르지 않아요('도배 얼마예요?'에 벽 도배 줄 하나만 붙지 않게)
-        ln = match_line(TRADE_WORD.sub(" ", task.text), task.facts.standard.lines)
+        if task.ctx.mode == "llm":
+            ln = next(
+                (
+                    line
+                    for line in task.facts.standard.lines
+                    if any(box.ref == f"standard.lines.{line.key}" for box in ans.calc)
+                ),
+                None,
+            )
+        else:
+            ln = match_line(TRADE_WORD.sub(" ", task.text), task.facts.standard.lines)
     # 칸 답 턴('네' · '거실')은 되물은 원래 질문과 합쳐 부탁 줄을 고른다
     question = f"{task.asked} {task.text}" if task.slot else task.text
     if vendor_request is not None and ln is None:
@@ -204,8 +216,9 @@ def shape(
         said = said[1:]
     if not said:
         return ans
-    lead = said[0].text
-    remaining = said[1:]
+    # 인용 필드가 없는 lead로 옮기면 문장별 근거가 사라지므로 본문에 한 번만 둔다.
+    lead = "" if said[0].cites else said[0].text
+    remaining = said if said[0].cites else said[1:]
     sections = rest
     if remaining or first.caution or first.tip or first.sources:
         sections = [first.model_copy(update={"sentences": remaining}), *rest]

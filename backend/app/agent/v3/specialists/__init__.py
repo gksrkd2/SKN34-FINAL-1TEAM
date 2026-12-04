@@ -35,6 +35,7 @@ class Specialist:
     run_llm: Callable[[Task, KB, Part], Awaitable[Part | None]] | None = None
     # 이 턴을 판단 루프가 맡을지(agent.py의 takes). 없으면 늘 맡고, False면 기존 다시 쓰기 흐름으로 간다
     takes: Callable[[Task], bool] | None = None
+    question_context: Callable[[KB, str, str], str] | None = None
 
 
 def _folders(root: Path) -> list[Path]:
@@ -83,6 +84,7 @@ def load_specialists(root: Path, known: Mapping[str, TradeSpec]) -> dict[str, Sp
             takes=getattr(agent, "takes", None),
             prompt_path=prompt if prompt.is_file() else None,
             interpret_question=getattr(agent, "interpret_question", None),
+            question_context=getattr(retrieval, "question_context", None),
         )
     return out
 

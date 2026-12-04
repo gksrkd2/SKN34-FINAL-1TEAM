@@ -28,7 +28,8 @@ def test_meaning_question_goes_to_trade_and_vendor_has_no_numbers():
     )
     assert g.route == "trade"  # 날짜 말이 없는 뜻 질문은 일정이 아니에요
     a = turn("퍼티 작업이 뭐야?", facts=FACTS).answer
-    assert a.lead.startswith("퍼티")
+    assert a.sections[0].sentences[0].text.startswith("퍼티")
+    assert a.sections[0].sentences[0].cites
     assert len(a.vendor) == 2 and "퍼티 작업" in a.vendor[0]
     assert not any(DIGIT.search(v) for v in a.vendor)  # 계산 값이 없으면 숫자를 쓰지 않아요
     assert not [
@@ -71,7 +72,8 @@ def test_guide_question_keeps_old_shape():
 def test_shape_skips_filler_and_misreads():
     # 자료에서 뽑은 답의 채움 글은 결론이 아니에요
     a = turn("도배 전에 곰팡이 어떻게 없애요?", facts=FACTS).answer
-    assert a.lead and a.lead != "믿집 자료를 보면 이래요."
+    assert a.sections[0].sentences[0].text != "믿집 자료를 보면 이래요."
+    assert a.sections[0].sentences[0].cites
     # '얼마나'(수명 · 기간)는 금액 질문이 아니에요: 견적서 카드 · 견적 부탁을 붙이지 않아요
     a = turn("합지 벽지 수명은 얼마나 가요?", facts=FACTS).answer
     assert not [c for c in a.cards if c.kind == "house"]

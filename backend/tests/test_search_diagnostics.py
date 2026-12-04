@@ -1,3 +1,7 @@
+import asyncio
+import json
+import uuid
+from datetime import date
 from weakref import ref
 
 import pytest
@@ -103,3 +107,53 @@ def test_unobserved_search_skips_extra_hit_creation(monkeypatch):
     result = search3.search(_index(), "도배 벽지", tags={}, k=3)
     assert made == [h.ref for h in result.hits]
     assert len(made) == 3
+
+
+def test_decision_contexts_are_isolated_and_inactive_calls_are_ignored():
+    search_diagnostics.record_decision("gate", {"route": "ask_back"})
+    outer = search_diagnostics.Diagnostics()
+    inner = search_diagnostics.Diagnostics()
+    token = search_diagnostics.active.set(outer)
+    try:
+        search_diagnostics.record_decision("gate", {"route": "trade"})
+        nested = search_diagnostics.active.set(inner)
+        try:
+            search_diagnostics.record_decision("gate", {"route": "guide"})
+        finally:
+            search_diagnostics.active.reset(nested)
+        search_diagnostics.record_decision("gate", {"route": "multi"})
+    finally:
+        search_diagnostics.active.reset(token)
+    assert outer.decisions == {"gate": [{"route": "trade"}, {"route": "multi"}]}
+    assert inner.decisions == {"gate": [{"route": "guide"}]}
+
+
+def test_ask_back_diagnostics_with_choices_are_json_serializable(monkeypatch):
+    from app.agent.v3 import gate
+    from app.agent.v3.answer import KB
+    from app.agent.v3.schemas import Choice, GateResult, TurnContext
+    from app.agent.v3.turn import run_turn
+    from app.knowledge import cards
+
+    choices = [Choice(text="공사 방법이 궁금해요", route="trade", trade="dobae")]
+    monkeypatch.setattr(
+        gate, "gate", lambda *args, **kwargs: GateResult(route="ask_back", candidates=choices)
+    )
+    observed = search_diagnostics.Diagnostics()
+    token = search_diagnostics.active.set(observed)
+    try:
+        result = asyncio.run(
+            run_turn(
+                "무엇부터 확인하나요?",
+                TurnContext(user_id=uuid.uuid4(), today=date(2026, 12, 3)),
+                kb=KB(ix=bm25.build([], {}), cards=cards.default()),
+            )
+        )
+    finally:
+        search_diagnostics.active.reset(token)
+
+    analysis = json.loads(json.dumps(observed.analysis, ensure_ascii=False))
+    assert analysis["decisions"]["gate"][0]["candidate_codes"] == [
+        choice.model_dump(mode="json") for choice in choices
+    ]
+    assert result.answer.cards[0].choices == choices

@@ -34,6 +34,34 @@ AGENTS = {
 
 def split(task: Task) -> list[Task]:
     """조각 Task 목록. 조각의 route가 다시 multi · 되묻기면 공종이 있으면 trade, 없으면 가이드."""
+    if task.ctx.mode == "llm":
+        # 담당은 원문에서 확정됐다. 다시 분류하거나 조건을 잘라내지 않는다.
+        routes = task.confirmed_routes or (("trade",) if task.trades else ())
+        tasks = []
+        for route in routes:
+            for codes in (
+                [[code] for code in dict.fromkeys(task.trades)] if route == "trade" else [[]]
+            ):
+                tasks.append(
+                    Task(
+                        text=task.text,
+                        route=route,
+                        trades=codes,
+                        policy=task.policy,
+                        ctx=task.ctx,
+                        facts=task.facts,
+                        asked=task.text,
+                        source_question=task.text if codes == ["mokgong"] else None,
+                        source_spans=_absolute_focus_source_spans(
+                            task.text, task.text, "mokgong", task.trades, 0
+                        )
+                        if codes == ["mokgong"]
+                        else None,
+                        order_pairs=task.order_pairs,
+                        order_requested=task.order_requested,
+                    )
+                )
+        return tasks[:MAX_PARTS]
     out: list[Task] = []
     has_project = task.facts is not None
     ignored = gate_mod.ignore_words(task.facts)
@@ -72,7 +100,7 @@ def split(task: Task) -> list[Task]:
                 )
             else:
                 out.append(Task(text=p, route=route, trades=tr[:1] if route == "trade" else tr,
-                                policy=g.policy, ctx=task.ctx, facts=task.facts))  # fmt: skip
+                                policy=g.policy, ctx=task.ctx, facts=task.facts, order_pairs=task.order_pairs, order_requested=task.order_requested))  # fmt: skip
     else:
         out.extend(_per_trade(task, task.text, task.trades, task.policy, source_start=0))
     if not out:
@@ -116,6 +144,8 @@ def _per_trade(
                 ctx=task.ctx,
                 facts=task.facts,
                 asked=text,
+                order_pairs=task.order_pairs,
+                order_requested=task.order_requested,
                 source_question=source_question,
                 source_spans=source_spans,
             )
@@ -289,20 +319,33 @@ def order_section(pair: tuple[str, str], kb: KB | None) -> Section | None:
     )  # fmt: skip
 
 
-def merge(parts: list[Part], kb: KB | None = None, asked: str = "") -> Part:
+def merge(
+    parts: list[Part],
+    kb: KB | None = None,
+    asked: str = "",
+    *,
+    order_requested: bool | None = None,
+    order_pairs: frozenset[tuple[str, str]] | None = None,
+) -> Part:
     """하위 묶음을 그대로 이어 붙인다. 순서 문장(순서를 물었을 때) · 못 찾은 공종 한 줄만 더한다.
 
     asked: 고객 질문 전체. 비우면 순서를 물은 것으로 봐요(예전 동작).
     """
     out = Part(route="multi")
     ordered = [p for _, p in sorted(enumerate(parts), key=lambda x: _order_key(*x))]
-    want_order = not asked or bool(ORDER_ASK.search(asked))
+    want_order = (
+        (not asked or bool(ORDER_ASK.search(asked))) if order_requested is None else order_requested
+    )
     prev: str | None = None
     seen: set[tuple[str, ...]] = set()
     failed: list[str] = []  # 못 찾은 공종 이름(공종 아닌 담당은 '')
     for p in ordered:
         if want_order and p.route == "trade" and p.trade and prev:
-            sec = order_section((prev, p.trade), kb)
+            sec = (
+                order_section((prev, p.trade), kb)
+                if order_pairs is None or (prev, p.trade) in order_pairs
+                else None
+            )
             if sec is not None:
                 out.sections.append(sec)
         if p.route == "trade" and p.trade:
@@ -349,4 +392,14 @@ def run(task: Task, kb: KB, *, tasks: list[Task] | None = None) -> tuple[Part, l
     parts = [AGENTS[t.route](t, kb) for t in tasks]
     failed = sum(1 for p in parts if not p.sections and not p.calc)
     names = [f"{t.route}:{t.trades[0] if t.trades else '-'}" for t in tasks]
-    return merge(parts, kb, asked=task.text), names, failed
+    return (
+        merge(
+            parts,
+            kb,
+            asked=task.text,
+            order_requested=task.order_requested,
+            order_pairs=task.order_pairs,
+        ),
+        names,
+        failed,
+    )

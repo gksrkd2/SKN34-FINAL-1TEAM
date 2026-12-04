@@ -9,13 +9,13 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.agent import llm
+from app.agent import llm, usage_diagnostics
 from app.agent.v3 import templates
-from app.agent.v3.schemas import TradeCode
-from app.agent.v3.trades import BY_CODE, trades_in
-from app.knowledge import cards
+from app.agent.v3.schemas import OrderPair, TradeCode
+from app.agent.v3.trades import BY_CODE
+from app.knowledge import cards, search_diagnostics
 
 if TYPE_CHECKING:
     from app.agent.v3.answer import KB
@@ -36,19 +36,9 @@ _AFTER_LIFTING = re.compile(
     r"(?:지\s*(?:않|못)|(?:는|\s*있으?)?\s*(?:다면|으면|면|경우)|도|\s*(?:은|이)?\s*없)"
 )
 _WATER_MARK = r"물\s*(?:자국|얼룩)"
-_MOISTURE = rf"곰팡이|{_WATER_MARK}|결로|누수"
+_MOISTURE = rf"곰팡이|{_WATER_MARK}|결로|누수|젖(?:은|었|어)"
 _MOISTURE_GROUP = re.compile(rf"(?:{_MOISTURE})(?:(?:이나|나|와|과|랑|하고)\s*(?:{_MOISTURE}))*")
 _ABSENT = re.compile(r"\s*(?:(?:은|는|이|가|도)\s*)?(?:없|안\s*보|보이지\s*않)")
-_WET_OBSERVED = re.compile(
-    r"젖(?:은|었|어)|축축(?:해|하|했|한)|습기(?:가|는|도)?\s*(?:남아|있|차|느껴)"
-)
-_WET_NEGATED = re.compile(
-    r"안\s*(?:젖(?:은|었|어)?|축축(?:해|하|했|한)?)|"
-    r"젖지\s*않|젖(?:은|었|어)?\s*적(?:이)?\s*없|축축하지(?:는)?\s*않|"
-    r"습기(?:가|는|도)?\s*(?:남아\s*)?있지\s*않|습기(?:가|는|도)?\s*없|"
-    r"말랐|말라\s*있|건조(?:됐|되었|완료)"
-)
-_WET_UNCERTAIN = re.compile(r"(?:습기|축축|젖).{0,16}(?:있는지|있나요|한지|었는지|모르|의심)")
 
 
 ComparisonCriterion = Literal["care", "price", "texture", "durability", "other"]
@@ -69,6 +59,53 @@ class MaterialComparison(BaseModel):
     criteria: list[ComparisonCriterion]
     quote: str
     price_scope: Literal["relative", "exact"] | None = None
+    needs_confirmation: bool = False
+
+
+class SearchCondition(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["target", "surface", "timing", "check"]
+    quote: str
+    term: str | None = None
+    site_check: str | None = None
+    work_stage: Literal["material_storage", "post_installation"] | None = None
+
+
+class InspectionDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    quote: str
+    observation: str
+    installation_time: str | None = None
+    discovery_time: str | None = None
+    location: str | None = None
+
+
+class InquiryDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    quote: str
+    scope: str | None = None
+    contract_request_quote: str | None = None
+
+
+class EvidenceSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    ref: str
+    quote: str
+
+
+class AnswerPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    item: str
+    explanation: str = Field(default="", max_length=240)
+    evidence: list[EvidenceSelection] = Field(min_length=1, max_length=3)
+    support: Literal["direct", "conditional", "unsupported"]
+    conditions: list[str] = Field(default_factory=list, max_length=4)
+    applicability: Literal["general", "confirmed", "unconfirmed"] = "general"
+    customer_facts: list[str] = Field(default_factory=list, max_length=4)
 
 
 @dataclass(frozen=True)
@@ -79,7 +116,8 @@ class Conditions:
     moisture: bool = False  # 습기 원인 점검 필요 여부
     observed_moisture: bool | None = None
     furniture: str | None = None
-    one_wall: bool = False
+    furniture_action: Literal["move", "keep"] | None = None
+    one_wall: bool | None = None  # False는 여러 면을 명시한 경우다.
     ceiling_excluded: bool = False
     ceiling_included: bool = False
     small_room: bool = False
@@ -90,6 +128,7 @@ class Conditions:
     new_wallpaper: str | None = None
     uncertain: frozenset[str] = frozenset()
     lookup_text: str | None = None
+    requested_work: str | None = None
     preferred_cards: tuple[str, ...] = ()
     definition_only: bool = False
     duration_only: bool = False
@@ -98,6 +137,45 @@ class Conditions:
     inspection_location: bool = False
     comparison: MaterialComparison | None = None
     needs_clarification: bool = False
+    search_conditions: tuple[SearchCondition, ...] = ()
+    cards_reviewed: bool = False
+    evidence_reviewed: bool = False
+    evidence_quotes: tuple[EvidenceSelection, ...] = ()
+    evidence_focus: str | None = None
+    focused_extract: bool = False
+    scope_needs_confirmation: bool = False
+    problem_area: str | None = None
+    surface_needs_confirmation: bool = False
+    surface_kind: Literal["wallpaper", "film", "other"] | None = None
+    inspection_draft: InspectionDraft | None = None
+    inquiry_draft: InquiryDraft | None = None
+    continues_previous: bool = False
+    request_scope: Literal["construction", "outside", "unclear"] | None = None
+    price_requested: bool | None = None
+    calc_requested_trades: tuple[TradeCode, ...] = ()
+    requested_routes: tuple[str, ...] = ()
+    quote_target: str | None = None
+    order_requested: bool | None = None
+    order_pairs: tuple[OrderPair, ...] = ()
+    request_purpose: str | None = None
+    answer_items: tuple[str, ...] = ()
+    observations: tuple[Observation, ...] = ()
+    answer_points: tuple[AnswerPoint, ...] = ()
+    generation_failed: bool = False
+    generation_skipped: bool = False
+
+    @property
+    def continue_waiting(self) -> bool:
+        return (
+            self.inspection_location
+            or bool(self.problem_area)
+            or bool(self.surface_kind)
+            or bool(self.comparison and self.comparison.criteria)
+        )
+
+    @property
+    def followup_trade(self) -> str | None:
+        return "film" if self.surface_kind == "film" else None
 
     @property
     def overlay_scope(self) -> str:
@@ -166,9 +244,15 @@ class Conditions:
                 "실측 때 기존 벽지의 종류와 상태를 보고 덧바를 수 있는지 알려 주세요.",
             )
         if not checks:
+            if self.requested_work:
+                return (
+                    f"실측 때 요청한 항목(‘{self.requested_work}’)을 확인해 주세요.",
+                    "작업 범위와 비용을 견적서에 따로 적어 주세요.",
+                )
             return (
                 ()
-                if any(
+                if self.lookup_text
+                or any(
                     value is False
                     for value in (self.lifting, self.mold, self.water_mark, self.observed_moisture)
                 )
@@ -198,6 +282,8 @@ class Observation(BaseModel):
     ]
     value: bool | Literal["uncertain"]
     quote: str
+    scope_trade: TradeCode | None = None
+    operation: Literal["set", "retract"] = "set"
 
 
 class Request(BaseModel):
@@ -211,17 +297,35 @@ class Request(BaseModel):
     tile_surface: bool | None = None
     inspection_location: bool = False
     furniture_handling: bool = False
+    furniture_action: Literal["move", "keep"] | None = None
+    requested_work: str | None = None
     existing_wallpaper: Literal["합지", "실크", "발포"] | None = None
     new_wallpaper: Literal["합지", "실크", "발포"] | None = None
     surface_preparation: Literal["retain", "remove"] | None = None
+    search_conditions: list[SearchCondition] = []
+    evidence_focus: str | None = None
+    scope_needs_confirmation: bool = False
+    problem_area: str | None = None
+    surface_needs_confirmation: bool = False
+    surface_kind: Literal["wallpaper", "film", "other"] | None = None
+    surface_quote: str | None = None
+    inspection_draft: InspectionDraft | None = None
+    inquiry_draft: InquiryDraft | None = None
+    purpose: Literal["explain", "compare", "inspect", "order", "draft", "other"] | None = None
+    answer_items: list[str] = Field(default_factory=list, max_length=8)
 
 
 class TradeMention(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    trade: str
+    trade: TradeCode = Field(json_schema_extra={"enum": list(BY_CODE)})
     role: Literal["requested", "context", "unclear"]
     quote: str
+
+    @field_validator("trade", mode="before")
+    @classmethod
+    def registered_name(cls, value):
+        return next((code for code, spec in BY_CODE.items() if spec.ko == value), value)
 
 
 class SymptomGroup(BaseModel):
@@ -230,6 +334,21 @@ class SymptomGroup(BaseModel):
     symptoms: list[Literal["lifting", "mold", "water_mark", "moisture"]]
     value: bool | Literal["uncertain"]
     quote: str
+    operation: Literal["set", "retract"] = "set"
+
+
+class RequestIntent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["construction", "outside", "unclear"]
+    quote: str
+    price_requested: bool | None = None
+    calc_requested_trades: list[TradeCode] = []
+    requested_routes: list[Literal["trade", "quote_explanation", "schedule", "guide"]] = []
+    quote_target: str | None = None
+    quote_target_quote: str | None = None
+    order_requested: bool | None = None
+    order_pairs: list[OrderPair] = []
 
 
 class QuestionOutput(BaseModel):
@@ -240,6 +359,9 @@ class QuestionOutput(BaseModel):
     request: Request | None
     trade_mentions: list[TradeMention] = []
     comparison: MaterialComparison | None = None
+    intent: RequestIntent | None = None
+    continues_previous: bool = False
+    evidence: list[EvidenceSelection] = []
 
 
 @cache
@@ -248,9 +370,22 @@ def _prompt() -> str:
 
 
 async def interpret_question(question: str, *, context: str = "") -> Conditions:
+    evidence_candidates = None
+    quote_lines = None
+    try:
+        prepared = json.loads(context)
+    except (ValueError, TypeError):
+        prepared = None
+    if isinstance(prepared, dict) and "evidence_candidates" in prepared:
+        evidence_candidates = prepared["evidence_candidates"]
+        context = prepared.get("previous", "")
+    if isinstance(prepared, dict) and "standard_quote_lines" in prepared:
+        quote_lines = prepared["standard_quote_lines"]
+        context = prepared.get("previous", "")
     index = cards.default()
     candidates = cards.find(index, question, trades=["dobae"], k=8)
-    if candidates and candidates[0].score == 1:
+    exact_card = bool(candidates and candidates[0].score == 1)
+    if exact_card:
         candidates = []
     else:
         # 배경 설명과 질문이 나뉘면 카드 후보만 질문 문장으로 찾는다.
@@ -258,62 +393,141 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         questions = [sentence for sentence in sentences if sentence.rstrip().endswith(("?", "？"))]
         if len(sentences) > 1 and len(questions) == 1:
             candidates = cards.find(index, questions[0], trades=["dobae"], k=8) or candidates
-    examples = [(match.card.keys[0][:42], match.card.answer[0].text[:32]) for match in candidates]
+    examples = [
+        (match.card.keys[0][:42], " ".join(sentence.text for sentence in match.card.answer)[:320])
+        for match in candidates
+    ]
     payload: dict[str, object] = {"질문": question}
-    detected_trades = trades_in(question)
-    trade_candidates = (
-        {code: BY_CODE[code].ko for code in detected_trades} if len(detected_trades) > 1 else {}
-    )
-    if trade_candidates:
-        payload["검토할 공종"] = trade_candidates
+    # 낱말 후보에서 빠진 실제 요청도 같은 해석 한 번으로 복구한다.
+    trade_candidates = {code: spec.ko for code, spec in BY_CODE.items()}
+    payload["검토할 공종"] = trade_candidates
+    if evidence_candidates is not None:
+        payload["검색 근거 후보"] = evidence_candidates
+    if quote_lines is not None:
+        payload["표준견적서 항목"] = quote_lines
     if context:
         payload["문맥"] = context
     if examples:
         payload["카드 예시"] = examples
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    parsed = await llm.structured("trade", QuestionOutput, [("system", _prompt()), ("user", data)])
+    with usage_diagnostics.stage("dobae_semantic_interpretation"):
+        parsed = await llm.structured(
+            "trade", QuestionOutput, [("system", _prompt()), ("user", data)]
+        )
+    search_diagnostics.record_decision(
+        "dobae_interpretation",
+        {
+            "continues_previous": parsed.continues_previous,
+            "mentions": [
+                {
+                    "code": mention.trade
+                    if mention.trade in BY_CODE
+                    else next(
+                        (code for code, spec in BY_CODE.items() if spec.ko == mention.trade), None
+                    ),
+                    "role": mention.role,
+                    "quote_present": bool(mention.quote.strip()),
+                    "quote_current": bool(mention.quote.strip())
+                    and mention.quote.strip() in question,
+                    "quote_previous_customer": bool(mention.quote.strip())
+                    and context.startswith("이전 고객 질문:")
+                    and mention.quote.strip() in context.partition("\n이전 상담 답변:")[0],
+                }
+                for mention in parsed.trade_mentions
+            ],
+            "intent_scope": parsed.intent.scope if parsed.intent else None,
+            "requested_routes": list(parsed.intent.requested_routes) if parsed.intent else [],
+            "intent_quote_valid": bool(
+                parsed.intent
+                and parsed.intent.quote.strip()
+                and parsed.intent.quote.strip() in question
+            ),
+        },
+    )
+    intent = parsed.intent
+    if intent and not (0 < len(intent.quote.strip()) <= 160 and intent.quote.strip() in question):
+        intent = None
+    quote_target = None
+    if (
+        intent
+        and intent.scope == "construction"
+        and "quote_explanation" in intent.requested_routes
+        and quote_lines is not None
+        and intent.quote_target_quote
+        and 0 < len(intent.quote_target_quote.strip()) <= 160
+        and intent.quote_target_quote.strip() in question
+    ):
+        allowed = {"standard_total", "line_missing", "other", "unclear"} | {
+            f"line:{line['key']}" for line in quote_lines
+        }
+        if intent.quote_target in allowed:
+            quote_target = intent.quote_target
     # 확인 중인 AI 질문은 증상의 관찰 근거가 아니다.
     observed_context = context.partition("\n확인 중인 질문:")[0]
-    claims = {}
-    for claim in parsed.facts:
+    if context.startswith("이전 고객 질문:"):
+        observed_context = (
+            context.partition("\n이전 상담 답변:")[0] if parsed.continues_previous else ""
+        )
+    claims: dict[str, Observation] = {}
+    priorities: dict[str, tuple[bool, int, bool]] = {}
+    observations = [
+        (
+            Observation(
+                field=symptom, value=group.value, quote=group.quote, operation=group.operation
+            ),
+            False,
+        )
+        for group in parsed.symptom_groups
+        for symptom in group.symptoms
+    ] + [(claim, True) for claim in parsed.facts]
+    for claim, individual in observations:
         quote = claim.quote.strip()
         if not quote:
             continue
-        if quote not in question:
-            if claim.field == "inspection_location" or quote not in observed_context:
-                continue
-            previous = claims.get(claim.field)
-            if previous is not None and previous.quote.strip() in question:
-                continue
-        claims[claim.field] = claim
-    facts = {field: claim.value for field, claim in claims.items()}
-    groups: dict[str, tuple[bool | Literal["uncertain"], bool]] = {}
-    for group in parsed.symptom_groups:
-        quote = group.quote.strip()
-        if not quote or (quote not in question and quote not in observed_context):
+        # 다른 마감의 부분 조건을 도배의 면수·천장 범위로 옮기지 않는다.
+        if claim.field in ("one_wall", "ceiling_excluded") and claim.scope_trade != "dobae":
+            continue
+        if quote not in question and (
+            claim.field == "inspection_location" or quote not in observed_context
+        ):
             continue
         current = quote in question
-        for symptom in group.symptoms:
-            if symptom not in groups or current:
-                groups[symptom] = group.value, current
-    for symptom, (value, current) in groups.items():
-        claim = claims.get(symptom)
-        # 이번 메시지의 관찰은 이전 메시지에서 가져온 관찰보다 우선한다.
-        if claim is None or (current and claim.quote.strip() not in question):
-            facts[symptom] = value
+        # 모델 배열의 순서 대신 고객 원문에서 뒤에 나온 정정을 우선한다.
+        source = question if current else observed_context
+        priority = (current, source.rfind(quote) + len(quote), individual)
+        if claim.field not in claims or priority >= priorities[claim.field]:
+            claims[claim.field] = claim
+            priorities[claim.field] = priority
+    facts = {field: claim.value for field, claim in claims.items() if claim.operation == "set"}
     values = {field: value for field, value in facts.items() if isinstance(value, bool)}
     roles: dict[TradeCode, set[str]] = {code: set() for code in trade_candidates}
+    current_roles: dict[TradeCode, set[str]] = {code: set() for code in trade_candidates}
     trade_names = {name: code for code, name in trade_candidates.items()}
     for mention in parsed.trade_mentions:
         quote = mention.quote.strip()
         code = trade_names.get(mention.trade, mention.trade)
-        if code in roles and quote and quote in question:
+        if code not in roles or not quote:
+            continue
+        if quote in question:
+            current_roles[code].add(mention.role)
+        elif parsed.continues_previous and quote in observed_context:
             roles[code].add(mention.role)
+    # 이전 고객의 요청보다 현재 정정·제외를 우선한다.
+    roles = {code: current_roles[code] or evidence for code, evidence in roles.items()}
     requested_trades = frozenset(
-        code for code, evidence in roles.items() if "requested" in evidence
+        code
+        for code, evidence in roles.items()
+        if "requested" in evidence and (intent is None or intent.scope == "construction")
     )
     contextual_trades = frozenset(
         code for code, evidence in roles.items() if evidence == {"context"}
+    )
+    search_diagnostics.record_decision(
+        "dobae_roles",
+        {
+            "requested_codes": sorted(requested_trades),
+            "contextual_codes": sorted(contextual_trades),
+        },
     )
     uncertain = frozenset(
         field
@@ -327,31 +541,114 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
     request = parsed.request
     lookup_text = None
     preferred_cards = ()
+    search_conditions: dict[tuple[str, str, str | None], SearchCondition] = {}
+    evidence_focus = None
     definition_only = duration_only = False
     old_material = new_material = None
     surface_preparation = None
+    furniture_action = None
+    requested_work = None
+    problem_area = None
+    scope_needs_confirmation = False
+    surface_needs_confirmation = False
+    surface_kind = None
+    inspection_draft = None
+    inquiry_draft = None
+    request_purpose = None
+    answer_items: tuple[str, ...] = ()
     if request and (quote := request.quote.strip()) and quote in question:
+        request_purpose = request.purpose
+        answer_items = tuple(
+            dict.fromkeys(
+                item.strip()
+                for item in request.answer_items
+                if 0 < len(item.strip()) <= 160 and item.strip() in question
+            )
+        )
+        customer_source = (
+            f"{observed_context}\n{question}" if parsed.continues_previous else question
+        )
+        if request.inquiry_draft:
+            inquiry = {
+                name: value.strip()
+                if value and value.strip() in question and len(value.strip()) <= 160
+                else None
+                for name, value in request.inquiry_draft.model_dump().items()
+            }
+            if inquiry["quote"]:
+                inquiry_draft = InquiryDraft.model_validate(inquiry)
+        draft = request.inspection_draft
+        if draft:
+            valid = {
+                name: value.strip()
+                if value and value.strip() in question and len(value.strip()) <= 160
+                else None
+                for name, value in draft.model_dump().items()
+            }
+            if valid["quote"] and valid["observation"]:
+                inspection_draft = InspectionDraft.model_validate(valid)
+        surface_quote = (request.surface_quote or "").strip()
+        if surface_quote and surface_quote in question:
+            surface_kind = request.surface_kind
+        surface_needs_confirmation = request.surface_needs_confirmation and not surface_kind
+        area = (request.problem_area or "").strip()
+        if area and len(area) <= 100 and area in question:
+            problem_area = area
+        scope_needs_confirmation = request.scope_needs_confirmation and not problem_area
         lookup_text = " ".join(request.question.split())[:80] or None
         if lookup_text:
             definition_only = request.definition_only
             duration_only = request.duration_only
+            work = (request.requested_work or "").strip()
+            if work in question and re.fullmatch(r"[가-힣A-Za-z· /-]{1,48}", work):
+                requested_work = work
             if tile_surface is None:
                 tile_surface = request.tile_surface
-            if furniture is None and request.furniture_handling:
+            if furniture is None and (request.furniture_handling or request.furniture_action):
                 furniture = True
+            if furniture:
+                furniture_action = request.furniture_action
             inspection_location |= request.inspection_location
             surface_preparation = request.surface_preparation
-            if request.existing_wallpaper and request.existing_wallpaper in question:
+            if request.existing_wallpaper and request.existing_wallpaper in customer_source:
                 old_material = request.existing_wallpaper
-            if request.new_wallpaper and request.new_wallpaper in question:
+            if request.new_wallpaper and request.new_wallpaper in customer_source:
                 new_material = request.new_wallpaper
             preferred_cards = tuple(
                 candidates[i].card.id
                 for i in dict.fromkeys(request.card_indices[:3])
                 if 0 <= i < len(candidates)
             )
-    if not lookup_text and contextual_trades and (facts or requested_trades):
-        # 요청 공종과 배경만 구분된 경우에도 검색에 원문을 이어서 쓴다.
+            for condition in request.search_conditions[:6]:
+                source = condition.quote.strip()
+                if not source or source not in customer_source:
+                    continue
+                # 검색할 확인 사항만 용어를 정리하고, 대상·바탕·시점은 원문 조건을 보존한다.
+                term = source
+                site_check = None
+                work_stage = None
+                if condition.kind == "check":
+                    term = " ".join((condition.term or "").split())
+                    work_stage = condition.work_stage
+                    item = " ".join((condition.site_check or "").split())
+                    if re.fullmatch(r"[가-힣A-Za-z·, /-]{1,80}", item):
+                        site_check = item
+                if term and len(term) <= 80:
+                    search_conditions.setdefault(
+                        (condition.kind, term, work_stage),
+                        SearchCondition(
+                            kind=condition.kind,
+                            quote=source,
+                            term=term,
+                            site_check=site_check,
+                            work_stage=work_stage,
+                        ),
+                    )
+            focus = " ".join((request.evidence_focus or "").split())
+            if 0 < len(focus) <= 40 and any(c.kind == "check" for c in search_conditions.values()):
+                evidence_focus = focus
+    if not lookup_text and (requested_trades or (contextual_trades and facts)):
+        # 상담 대상이 확인됐으면 관찰 증상 없이도 현재 질문으로 검색한다.
         lookup_text = question
     comparison = None
     if (
@@ -365,7 +662,11 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
             2 <= len(names) <= 4
             and len(subjects) == len(names)
             and "" not in subjects
-            and all(len(name) <= 24 and name in quote for name in names)
+            and all(
+                len(name) <= 24
+                and (name in quote or (candidate.criteria and name in observed_context))
+                for name in names
+            )
         ):
             comparison = candidate.model_copy(
                 update={"materials": names, "criteria": list(dict.fromkeys(candidate.criteria))}
@@ -376,14 +677,15 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
             "existing_wallpaper_kept", old_material is not None and new_material is not None
         )
     )
-    return Conditions(
+    conditions = Conditions(
         lifting=values.get("lifting"),
         water_mark=values.get("water_mark"),
         mold=values.get("mold"),
         moisture=any(values.get(key) is True for key in ("moisture", "mold", "water_mark")),
         observed_moisture=values.get("moisture"),
         furniture="가구" if furniture else None,
-        one_wall=values.get("one_wall", False),
+        furniture_action=furniture_action,
+        one_wall=values.get("one_wall"),
         ceiling_excluded=ceiling_excluded is True,
         ceiling_included=ceiling_excluded is False,
         small_room=values.get("small_room", False),
@@ -394,14 +696,59 @@ async def interpret_question(question: str, *, context: str = "") -> Conditions:
         new_wallpaper=new_material,
         uncertain=uncertain,
         lookup_text=lookup_text,
+        requested_work=requested_work,
         preferred_cards=preferred_cards,
         definition_only=definition_only,
         duration_only=duration_only,
         requested_trades=requested_trades,
         contextual_trades=contextual_trades,
         inspection_location=inspection_location,
+        scope_needs_confirmation=scope_needs_confirmation,
+        problem_area=problem_area,
+        surface_needs_confirmation=surface_needs_confirmation,
+        surface_kind=surface_kind,
+        inspection_draft=inspection_draft,
+        inquiry_draft=inquiry_draft,
+        continues_previous=parsed.continues_previous,
+        request_purpose=request_purpose,
+        answer_items=answer_items,
+        observations=tuple(claims.values()),
+        request_scope=intent.scope if intent else None,
+        price_requested=intent.price_requested if intent else None,
+        calc_requested_trades=tuple(intent.calc_requested_trades) if intent else (),
+        order_requested=intent.order_requested if intent else None,
+        order_pairs=tuple(intent.order_pairs) if intent else (),
+        requested_routes=tuple(intent.requested_routes) if intent else (),
+        quote_target=quote_target,
         comparison=comparison,
-        needs_clarification=not (lookup_text or facts or comparison),
+        needs_clarification=not (
+            lookup_text
+            or facts
+            or comparison
+            or (intent and intent.scope == "construction" and intent.requested_routes)
+        ),
+        search_conditions=tuple(search_conditions.values()),
+        cards_reviewed=not exact_card
+        and bool(candidates or evidence_focus)
+        and any(c.kind == "check" for c in search_conditions.values()),
+        evidence_reviewed=evidence_candidates is not None,
+        evidence_quotes=tuple(
+            pick
+            for pick in parsed.evidence[:3]
+            if any(
+                item["ref"] == pick.ref
+                and pick.quote.strip()
+                and pick.quote.strip() in item["text"]
+                for item in (evidence_candidates or [])
+            )
+        ),
+        evidence_focus=evidence_focus,
+    )
+    # 비동기 진입점을 재사용해 공통 담당 호출 계약을 바꾸지 않는다.
+    from .generation import generate_answer
+
+    return await generate_answer(
+        question, conditions, evidence_candidates or [], waiting="확인 중인 질문:" in context
     )
 
 
@@ -496,3 +843,17 @@ def water_mark_choice(previous: str, value: str) -> Conditions | None:
         moisture=prior.mold is True or water_mark is True or prior.observed_moisture is True,
         uncertain=frozenset(uncertain),
     )
+
+
+_WET_OBSERVED = re.compile(
+    r"젖(?:은|었|어)|축축(?:해|하|했|한)|습기(?:가|는|도)?\s*(?:남아|있|차|느껴)"
+)
+
+_WET_NEGATED = re.compile(
+    r"안\s*(?:젖(?:은|었|어)?|축축(?:해|하|했|한)?)|"
+    r"젖지\s*않|젖(?:은|었|어)?\s*적(?:이)?\s*없|축축하지(?:는)?\s*않|"
+    r"습기(?:가|는|도)?\s*(?:남아\s*)?있지\s*않|습기(?:가|는|도)?\s*없|"
+    r"말랐|말라\s*있|건조(?:됐|되었|완료)"
+)
+
+_WET_UNCERTAIN = re.compile(r"(?:습기|축축|젖).{0,16}(?:있는지|있나요|한지|었는지|모르|의심)")

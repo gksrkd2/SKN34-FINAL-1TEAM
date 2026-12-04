@@ -43,7 +43,11 @@ def _words(t: str) -> set[str]:
     return {g for g in bm25.grams(t) if len(g) == 2 and g not in COMMON}
 
 
-def match_line(q: str, lines: list[StandardLineFact]) -> StandardLineFact | None:
+def match_line(
+    q: str, lines: list[StandardLineFact], *, target: str | None = None
+) -> StandardLineFact | None:
+    if target is not None:
+        return next((line for line in lines if target == f"line:{line.key}"), None)
     for k, v in ALIAS.items():
         if k in q:
             q = f"{q} {v}"
@@ -76,6 +80,8 @@ def run(task: Task, kb: KB) -> Part:
     trade = task.trades[0] if task.trades else None
     floor_check = None  # 바닥 실측 견적서 비교일 때 본답 뒤에 붙일 카드
     target = kb.interpretations.get(("quote_explanation", q))
+    if task.ctx.mode == "llm" and target is None:
+        target = "unclear"  # 경로 버튼·해석 비활성은 견적 항목을 확정한 입력이 아니다.
     if target in (None, "other") and ESTIMATE_Q.search(q) and f.estimates:
         lines.append(templates.ESTIMATE_GAP)
         for e in f.estimates[:3]:
@@ -131,7 +137,15 @@ def run(task: Task, kb: KB) -> Part:
         wants_total = (
             target == "standard_total" if target is not None else STANDARD_TOTAL_Q.search(q)
         )
-        ln = None if wants_total else match_line(q, st.lines)
+        ln = None if wants_total else match_line(q, st.lines, target=target)
+        if target == "line_missing" or (target and target.startswith("line:") and ln is None):
+            text = "표준견적서에서 문의한 작업에 대응하는 항목을 확인하지 못했어요. 업체 견적의 포함 범위와 추가 비용은 별도로 확인해 주세요."
+            part.add(templates.section([text], route="quote_explanation"), text)
+            part.vendor_request = (
+                "문의한 작업이 업체 견적의 어느 항목에 포함되는지 알려 주세요.",
+                "따로 필요한 작업이나 추가 비용이 있으면 견적서에 구분해 적어 주세요.",
+            )
+            return part
         if target == "standard_line" and ln is None:
             part.unknown.append("견적서의 어떤 항목인지 이름을 조금 더 알려 주세요.")
             return part

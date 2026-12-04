@@ -116,6 +116,19 @@ def test_live_turn_resolves_only_missing_trade(monkeypatch, choice, expected_tra
         return choice
 
     async def interpret(role, schema, messages):
+        if schema.__name__ == "RequestRouting":
+            calls.append(question)
+            if choice is None:
+                raise llm.LLMError("test")
+            code, confidence = choice
+            return schema.model_validate(
+                {
+                    "scope": "construction" if code == "dobae" else "unclear",
+                    "requested_trades": [code] if code == "dobae" else [],
+                    "quote": question,
+                    "confidence": confidence,
+                }
+            )
         return schema.model_validate(
             {
                 "facts": [{"field": "lifting", "value": True, "quote": "부풀어 올랐어요"}],
@@ -132,7 +145,9 @@ def test_live_turn_resolves_only_missing_trade(monkeypatch, choice, expected_tra
         assert result.answer.ask and result.answer.ask.slot == "dobae.mold"
     else:
         assert result.answer.trace.route == "ask_back"
-        assert "어떤 공사나 자재" in words(result.answer)
+        assert ("설명을 만들지 못했어요" if choice is None else "어떤 공사나 자재") in words(
+            result.answer
+        )
 
     turn(question)
     turn("벽지가 부풀어 올랐어요.", mode="llm")
@@ -160,7 +175,7 @@ def test_out_of_scope_and_knowledge_trade_calc_requests():
     assert a.trace.route == "out_of_scope" and not a.trace.cards
     b = turn("욕실 리모델링 견적 금액을 바로 뽑아 주세요").answer
     assert b.trace.route == "out_of_scope"
-    assert "바닥(강마루 · 장판)만 금액을 계산해요" in words(b) and "욕실" in words(b)
+    assert "도배 · 목공과 바닥(강마루 · 장판)만 금액을 계산해요" in words(b) and "욕실" in words(b)
 
 
 def test_price_uses_calc_box_not_text_numbers():
@@ -229,7 +244,22 @@ def test_orchestrator_orders_trades_and_adds_order_sentence():
 def test_multi_order_keeps_dobae_trade_when_details_are_missing(monkeypatch, question):
     async def structured(role, schema, messages):
         assert role == "trade"
-        return schema.model_validate({"facts": [], "request": None})
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": None,
+                "trade_mentions": [
+                    {"trade": code, "role": "requested", "quote": question}
+                    for code in ("tile", "dobae")
+                ],
+                "intent": {
+                    "scope": "construction",
+                    "quote": question,
+                    "order_requested": True,
+                    "order_pairs": [{"before": "tile", "after": "dobae", "quote": question}],
+                },
+            }
+        )
 
     monkeypatch.setattr(llm, "structured", structured)
     answer = turn(question, facts=FACTS, mode="llm").answer
@@ -766,7 +796,7 @@ def test_standard_quote_total_does_not_add_an_item_card_for_a_material_mention()
         ),
         (
             "표준견적서에서 전체 중 기존 벽지 철거 한 줄은 얼마예요?",
-            "standard_line",
+            "line:demolish",
             "standard.lines.demolish",
         ),
         ("이 표준견적서의 도배 금액을 설명해 주세요.", None, None),
@@ -871,7 +901,9 @@ def test_live_waiting_slot_keeps_context_when_followup_mentions_multiple_trades(
         return run
 
     specialists = {
-        code: SimpleNamespace(interpret_question=interpreter(code), run_llm=None, takes=None)
+        code: SimpleNamespace(
+            interpret_question=interpreter(code), question_context=None, run_llm=None, takes=None
+        )
         for code in ("dobae", "mokgong")
     }
     monkeypatch.setattr(gate_mod.clf, "probs", lambda _: {"trade": 0.99})

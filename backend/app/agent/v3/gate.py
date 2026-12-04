@@ -14,7 +14,17 @@ from itertools import pairwise
 
 from app.agent import intent as clf
 from app.agent.v3 import policy, trades
-from app.agent.v3.schemas import Button, Choice, GateResult, ProjectFacts, Route, TradeCode, View
+from app.agent.v3.schemas import (
+    Button,
+    Choice,
+    GateResult,
+    Mode,
+    ProjectFacts,
+    Route,
+    TradeCode,
+    View,
+)
+from app.agent.v3.specialists.dobae.spec import FREE_TILE_WALLPAPER
 
 THRESHOLD = 0.7  # settings.intent_confidence_threshold와 같은 값(E1 기준값 곡선으로 다시 봄)
 LABEL_ROUTE: dict[str, Route] = {
@@ -76,6 +86,12 @@ def _strip(text: str, ignore: Sequence[str]) -> str:
         if w:
             text = text.replace(w, " ")
     return text
+
+
+def mixed_calc_request(text: str, candidates: Sequence[str], *, ignore: Sequence[str] = ()) -> bool:
+    return len({trades.BY_CODE[code].calc for code in candidates}) > 1 and policy.calc_request(
+        _strip(text, ignore)
+    )
 
 
 def ignore_words(facts: ProjectFacts | None) -> list[str]:
@@ -217,6 +233,10 @@ def gate(
     moved = model_route is not None and model_route != waiting and conf >= THRESHOLD
     if waiting is not None and waiting not in ("ask_back", "out_of_scope") and not moved:
         return done(waiting, "waiting")
+
+    # LLM에서는 낱말 후보를 의미 확인에만 쓰고 차단·복합 여부를 확정하지 않는다.
+    if mode == "llm" and found and (policy.out_of_scope(plain, True) or policy.calc_request(plain)):
+        return done("trade", "rule")
 
     # 범위 밖: 믿집이 하지 않는 일 · 10공종 견적 계산 요청
     if policy.out_of_scope(plain, bool(found)):

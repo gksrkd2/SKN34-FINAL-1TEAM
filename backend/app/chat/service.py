@@ -150,7 +150,7 @@ def _public(ans) -> AiAnswer:
 
 async def ai_turn(user, body: AiTurnIn, today: date) -> AiTurnOut:
     """POST /ai/turns. 남의 대화 · 남의 프로젝트는 404, 같은 대화 동시 저장은 409."""
-    from app.agent import llm
+    from app.agent import llm, usage_diagnostics
     from app.agent.v3.answer import KB
     from app.agent.v3.schemas import TurnContext
     from app.agent.v3.trades import BY_CODE
@@ -172,10 +172,17 @@ async def ai_turn(user, body: AiTurnIn, today: date) -> AiTurnOut:
     ai_mode = mode()
     vector_versions: list[uuid.UUID] = []
     facts = None
+    previous = ""
     async with SessionLocal() as s:  # 짧게 열고 닫는다. 답을 만드는 동안 세션을 쥐지 않는다
         if body.chat_id is not None:
             chat = await get_for(s, user.id, body.chat_id)
             rev, waiting_label = chat.rev, chat.waiting
+            if ai_mode == "llm":
+                messages = await repository.recent_messages(s, chat.id, 2)
+                question = next((m.text for m in messages if m.role == "user"), "")
+                answer = next((m.text for m in messages if m.role == "assistant"), "")
+                if question:
+                    previous = f"이전 고객 질문: {mask(question)[:1000]}\n이전 상담 답변: {mask(answer)[:1000]}"
         if body.context.project_id is not None:
             facts = await tools.project_facts(
                 s, user, body.context.project_id, today, body.context.ids
@@ -200,19 +207,23 @@ async def ai_turn(user, body: AiTurnIn, today: date) -> AiTurnOut:
 
     async def load_vectors(question: str) -> tuple[str, ...]:
         # 임베딩을 기다리는 동안 DB 세션을 열어 두지 않는다.
-        embedding = await llm.embed_query(question)
+        with usage_diagnostics.stage("query_embedding"):
+            embedding = await llm.embed_query(question)
         if embedding is None:
             return ()
         try:
-            async with SessionLocal() as s:
-                return tuple(await knowledge.vector_rids(s, vector_versions, embedding))
+            with usage_diagnostics.stage("vector_db"):
+                async with SessionLocal() as s:
+                    return tuple(await knowledge.vector_rids(s, vector_versions, embedding))
         except SQLAlchemyError:
             return ()
 
-    res = await run_turn(
-        body.text, ctx, kb=kb, facts=facts, waiting=waiting, button=body.button,
-        load_vectors=load_vectors if vector_versions and ix.items else None,
-    )  # fmt: skip
+    with usage_diagnostics.stage("agent_turn"):
+        res = await run_turn(
+            body.text, ctx, kb=kb, facts=facts, waiting=waiting, button=body.button,
+            load_vectors=load_vectors if vector_versions and ix.items else None,
+            previous=previous,
+        )  # fmt: skip
     ans = res.answer
     chat_id, new_rev = body.chat_id, None
     if not ans.failed:

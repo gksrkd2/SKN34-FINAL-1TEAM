@@ -60,6 +60,9 @@ class Task:
     facts: ProjectFacts | None = None
     slot: str | None = None
     value: str | None = None
+    confirmed_routes: tuple[Route, ...] = ()
+    order_requested: bool | None = None
+    order_pairs: frozenset[tuple[str, str]] | None = None
     asked: str = ""  # 되물은 담당이 남긴 원래 질문(칸 답일 때)
     source_question: str | None = None  # 목공 배정 요청의 원문(없으면 기존 Task.text)
     source_spans: tuple[tuple[int, int, str], ...] | None = None  # 원문에서 검증된 구간만

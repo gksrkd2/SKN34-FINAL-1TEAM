@@ -306,3 +306,27 @@ class AgentAnswer(BaseModel):
         out.extend(self.unknown)
         out.extend(f"업체에: {v}" for v in self.vendor)
         return "\n".join(x for x in out if x)
+
+
+class OrderPair(BaseModel):
+    """이번 세부 작업에 적용되는 일반 순서 쌍과 현재 원문 근거."""
+
+    model_config = ConfigDict(extra="forbid")
+    before: TradeCode
+    after: TradeCode
+    quote: str
+
+
+class RequestRouting(BaseModel):
+    """공통 의미 확인의 내부 계약. 등록 공종과 원문 근거를 서버에서 검증한다."""
+
+    model_config = ConfigDict(extra="forbid")
+    scope: Literal["construction", "outside", "unclear"]
+    requested_trades: list[TradeCode] = []
+    routes: list[Literal["guide", "trade", "quote_explanation", "schedule"]] = []
+    calc_requested_trades: list[TradeCode] = []
+    price_requested: bool | None = None
+    order_requested: bool | None = None
+    order_pairs: list[OrderPair] = []
+    quote: str
+    confidence: float = Field(ge=0, le=1)

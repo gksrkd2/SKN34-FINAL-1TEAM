@@ -49,7 +49,16 @@ def test_dobae_turn_uses_question_prompt_instead_of_rewriting(monkeypatch):
     async def fake(role, schema, messages):
         calls.append(messages)
         assert schema is QuestionOutput
-        return schema.model_validate({"facts": [], "request": None})
+        return schema.model_validate(
+            {
+                "facts": [],
+                "request": {"question": q, "quote": q, "card_indices": []},
+                "trade_mentions": [
+                    {"trade": "tile", "role": "context", "quote": "타일 위에"},
+                    {"trade": "dobae", "role": "requested", "quote": "도배할 수 있나요"},
+                ],
+            }
+        )
 
     monkeypatch.setattr(llm, "structured", fake)
     ctx = TurnContext(user_id=uuid.UUID(int=0), today=date(2026, 11, 19), mode="llm")
@@ -75,9 +84,14 @@ def test_mixed_turn_interprets_only_opted_in_trades(monkeypatch, code, question)
     ctx = TurnContext(user_id=uuid.UUID(int=0), today=date(2026, 11, 19), mode="llm")
     rewrites, calls, seen = [], [], []
 
+    class Interpretation(tuple):
+        @property
+        def requested_trades(self):
+            return {"dobae", code}
+
     async def interpret(question, *, context=""):
         calls.append(question)
-        return ("dobae", question)
+        return Interpretation(("dobae", question))
 
     def run(task, turn_kb):
         trade = task.trades[0]
@@ -104,7 +118,7 @@ def test_mixed_turn_interprets_only_opted_in_trades(monkeypatch, code, question)
     assert rewrites == [code]
 
     async def interpret_second_trade(question, *, context=""):
-        return (code, question)
+        return Interpretation((code, question))
 
     specialist = registered().get(code, Specialist())
     monkeypatch.setitem(
@@ -137,7 +151,7 @@ def test_mixed_turn_interprets_only_opted_in_trades(monkeypatch, code, question)
         (
             "목공하고 바닥 공사는 둘 다 할 거예요. 어떤 작업을 먼저 해요?",
             {"floor": (set(), {"mokgong", "floor"})},
-            ["mokgong", "floor"],
+            [],
         ),
     ],
 )
@@ -169,10 +183,12 @@ def test_mixed_trade_roles_work_without_dobae(monkeypatch, question, roles, expe
     result = asyncio.run(run_turn(question, ctx, kb=repo_kb())).answer
 
     assert result.trace.trades == expected
-    assert result.trace.route == ("trade" if len(expected) == 1 else "multi")
+    assert result.trace.route == (
+        "ask_back" if not expected else "trade" if len(expected) == 1 else "multi"
+    )
     assert len(calls) == len(roles)
     assert dict(calls) == {code: question for code in roles}
-    assert set(seen) == set(roles)
+    assert set(seen) == set(roles).intersection(expected)
     assert all(item is not None and item.lookup_text == question for item in seen.values())
 
 
@@ -269,9 +285,21 @@ def test_vector_lookup_is_used_only_for_opted_in_trade(monkeypatch):
     monkeypatch.setattr(llm, "structured", no_rewrite)
     question = "곰팡이가 있는 벽지는 어떻게 도배해요?"
     dobae = asyncio.run(run_turn(question, ctx, kb=kb, load_vectors=lookup))
-    assert dobae.answer.trace.trades == ["dobae"]
-    assert not calls
+    assert dobae.answer.trace.route == "ask_back"
+    assert dobae.answer.trace.trades == []
+    assert "설명을 만들지 못했어요" in dobae.answer.plain()
+    assert calls == [question]
+    calls.clear()
 
+    from app.agent.v3.specialists.dobae.question import Conditions
+
+    async def interpret(text, *, context=""):
+        requested = {"dobae", "mokgong"} if text != question else {"dobae"}
+        return Conditions(lookup_text=text, requested_trades=frozenset(requested))
+
+    monkeypatch.setitem(
+        registered(), "dobae", replace(registered()["dobae"], interpret_question=interpret)
+    )
     specialist = registered()["dobae"]
     monkeypatch.setitem(registered(), "dobae", replace(specialist, vector_query=lambda text: text))
     asyncio.run(run_turn(question, ctx, kb=kb, load_vectors=lookup))
