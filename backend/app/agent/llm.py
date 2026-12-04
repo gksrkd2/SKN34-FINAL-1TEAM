@@ -134,21 +134,24 @@ async def structured[T: BaseModel](
 
     # 설정 오류(빠진 키 이름 · 틀린 값)는 LLMError로 가리지 않고 그대로 낸다
     name, effort = model_for(role)
-    async with usage_diagnostics.openai_client(
-        "openai", name, role, 30, "http_async_client"
-    ) as observed:
-        model = ChatOpenAI(
-            model=name,
-            api_key=settings.openai_api_key,
-            reasoning_effort=effort,
-            timeout=30,
-            max_retries=1,
-            **observed,
-        ).with_structured_output(schema, method="json_schema", strict=True)
-        try:  # 공급자 오류 · 시간 초과 · 모양 틀림을 한곳에서 LLMError로. 입력값은 남기지 않음
-            return schema.model_validate(await model.ainvoke(messages))
-        except Exception as e:
-            raise LLMError(f"{role} 호출 실패") from e
+    with usage_diagnostics.stage(f"structured_{role}"):
+        async with usage_diagnostics.openai_client(
+            "openai", name, role, 30, "http_async_client"
+        ) as observed:
+            model = ChatOpenAI(
+                model=name,
+                api_key=settings.openai_api_key,
+                reasoning_effort=effort,
+                timeout=30,
+                max_retries=1,
+                **observed,
+            ).with_structured_output(schema, method="json_schema", strict=True)
+            try:  # 공급자 오류 · 시간 초과 · 모양 틀림을 한곳에서 LLMError로. 입력값은 남기지 않음
+                result = await model.ainvoke(messages)
+                with usage_diagnostics.stage("structured_validation"):
+                    return schema.model_validate(result)
+            except Exception as e:
+                raise LLMError(f"{role} 호출 실패") from e
 
 
 CHAT_STUB_TEXT = "지금은 AI 답변을 쓸 수 없어요. 버튼으로 이어서 진행해 주세요."

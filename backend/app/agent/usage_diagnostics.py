@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
+from time import perf_counter
 
 import httpx
 
@@ -133,6 +134,8 @@ def _price_eligible(request: httpx.Request, model: str) -> bool:
 class Diagnostics:
     calls: list[dict] = field(default_factory=list)
     unobserved_calls: int = 0
+    stages: list[dict] = field(default_factory=list)
+    started: float = field(default_factory=perf_counter)
 
     def summary(self) -> dict:
         valid = [c for c in self.calls if c["usage_complete"]]
@@ -166,10 +169,65 @@ class Diagnostics:
             "failed_attempts": sum(c["status"] != "ok" for c in self.calls),
             "unobserved_calls": self.unobserved_calls,
             "calls": self.calls,
+            "stages": self.stages,
+            "timing_aggregation": "nested_intervals_do_not_sum",
         }
 
 
 active: ContextVar[Diagnostics | None] = ContextVar("usage_diagnostics", default=None)
+
+
+def failure_reason(error: BaseException) -> str:
+    """예외 본문 대신 고정 코드만 남기며 SDK가 감싼 원인도 구분한다."""
+    chain = []
+    while error is not None and id(error) not in {id(e) for e in chain}:
+        chain.append(error)
+        error = error.__cause__ or error.__context__
+    names = {type(e).__name__ for e in chain}
+    if (
+        any(isinstance(e, (TimeoutError, httpx.TimeoutException)) for e in chain)
+        or "APITimeoutError" in names
+    ):
+        return "timeout"
+    if "ValidationError" in names:
+        return "schema_error"
+    if names & {"JSONDecodeError", "OutputParserException"}:
+        return "parse_error"
+    if any(isinstance(e, httpx.HTTPStatusError) for e in chain) or names & {
+        "APIStatusError",
+        "RateLimitError",
+        "BadRequestError",
+        "AuthenticationError",
+        "InternalServerError",
+    }:
+        return "http_error"
+    if any(isinstance(e, httpx.TransportError) for e in chain) or "APIConnectionError" in names:
+        return "transport_error"
+    return "processing_error"
+
+
+@contextmanager
+def stage(name: str):
+    """로컬 진단 전용 구간. 중첩 구간과 HTTP 시간을 더하지 않는다."""
+    observed = active.get()
+    if observed is None:
+        yield
+        return
+    start = perf_counter()
+    entry = {
+        "stage": name,
+        "start_ms": (start - observed.started) * 1000,
+        "status": "ok",
+        "reason": None,
+    }
+    observed.stages.append(entry)
+    try:
+        yield
+    except Exception as error:
+        entry.update(status="error", reason=failure_reason(error))
+        raise
+    finally:
+        entry["elapsed_ms"] = (perf_counter() - start) * 1000
 
 
 @contextmanager
@@ -179,9 +237,10 @@ def observe(kind: str, model: str, operation: str):
     if observed is None:
         yield {}
         return
-    attempts: dict[int, tuple[dict, bool]] = {}
+    attempts: dict[int, tuple[dict, bool, float]] = {}
 
     async def request_hook(request: httpx.Request):
+        started = perf_counter()
         entry = {
             "provider": "openrouter" if kind == "jev" else "openai",
             "kind": kind,
@@ -196,21 +255,29 @@ def observe(kind: str, model: str, operation: str):
             "cache_write_tokens": None,
             "cost_usd": None,
             "cost_basis": None,
+            "start_ms": (started - observed.started) * 1000,
+            "elapsed_ms": None,
+            "reason": None,
         }
         observed.calls.append(entry)
-        attempts[id(request)] = (entry, _price_eligible(request, model))
+        attempts[id(request)] = (entry, _price_eligible(request, model), started)
 
     async def response_hook(response: httpx.Response):
         attempt = attempts.get(id(response.request))
         if attempt is None:
             return
-        entry, eligible = attempt
+        entry, eligible, started = attempt
         entry["status"] = "response_read_failed" if response.is_success else "http_error"
+        entry["elapsed_ms"] = (perf_counter() - started) * 1000
         if not response.is_success:
+            entry["reason"] = "http_error"
             return
         # 기존 SDK도 비스트리밍 응답 본문을 읽는다. 같은 버퍼를 사용한다.
         # 본문 읽기 네트워크 오류는 원래 SDK의 예외/재시도 경로로 전달한다.
-        await response.aread()
+        try:
+            await response.aread()
+        finally:
+            entry["elapsed_ms"] = (perf_counter() - started) * 1000
         entry["status"] = "ok"
         try:
             _settle(entry, response.json(), eligible)
@@ -219,6 +286,13 @@ def observe(kind: str, model: str, operation: str):
 
     try:
         yield {"event_hooks": {"request": [request_hook], "response": [response_hook]}}
+    except Exception as error:
+        for entry, _, started in attempts.values():
+            if entry["status"] in {"no_response", "response_read_failed"}:
+                entry.update(
+                    reason=failure_reason(error), elapsed_ms=(perf_counter() - started) * 1000
+                )
+        raise
     finally:
         if not attempts:
             observed.unobserved_calls += 1

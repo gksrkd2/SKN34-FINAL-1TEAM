@@ -22,6 +22,7 @@ class Search:
 class Diagnostics:
     searches: list[Search] = field(default_factory=list)
     analysis: dict | None = None
+    decisions: dict[str, list[dict]] = field(default_factory=dict)
 
 
 active: ContextVar[Diagnostics | None] = ContextVar("search_diagnostics", default=None)
@@ -50,3 +51,9 @@ def record(
             )
         )
     return result
+
+
+def record_decision(stage: str, values: dict) -> None:
+    """로컬 관측이 켜진 요청에 원문 없는 판정 값만 기록한다."""
+    if (observed := active.get()) is not None:
+        observed.decisions.setdefault(stage, []).append(values)
